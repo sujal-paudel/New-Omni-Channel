@@ -1,1 +1,0 @@
-"""Omni Channel backend application."""
