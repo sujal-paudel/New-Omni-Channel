@@ -1,0 +1,2 @@
+class RushDBConnectionError(RuntimeError):
+    pass

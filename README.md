@@ -30,9 +30,16 @@ The API starts with sample conversations in memory. Configure RushDB in `backend
 
 Open [Companies](http://localhost:3000/settings/companies) to onboard another company with its name, website, and logo URL, or use [Channels & integrations](http://localhost:3000/settings/integrations) to connect channels for a selected company. New companies automatically appear as logo buttons in the customer support inbox rail with their message count. The inbox shows all companies by default; select a company logo to filter conversations. The registry is stored in the git-ignored `backend\.data\companies.json` file.
 
-In **Workspace settings**, enable **Shared customer support workspace** to expose all company inboxes and aggregate reports. Disable it and choose an active company to restrict the inbox, dashboard, and conversation creation to that company. The dashboard reports message totals by company and channel, integration status, and the ten latest messages. Workspace settings are stored in the git-ignored `backend\.data\workspace.json` file.
+## Merchant features
 
-This version uses one shared admin workspace without separate company logins or roles. Connect a provider from that company's channel settings; OAuth tokens and inbound conversations are scoped to the owning company.
+**Shared customer support workspace** and **AI auto-reply** are switched per merchant in two steps, and both are off by default:
+
+1. The super administrator allows the feature for a merchant under **Features** in the super admin panel.
+2. That merchant's administrator turns it on or off in **Workspace settings** (`/settings/companies`). Operators can see the switches but cannot change them.
+
+Withdrawing permission also turns the feature off, so allowing it again does not resume it. The switches are stored in `backend\.data\features.json`.
+
+Inbox sharing is mutual: the inbox and dashboard pool only the merchants that have sharing turned on, and their users can read and reply to each other's conversations. WhatsApp template campaigns stay limited to the sender's own company. All conversation and dashboard endpoints require a signed-in user.
 
 ## Connect real messaging channels
 
@@ -70,13 +77,66 @@ For WhatsApp, free-form replies are accepted only within 24 hours of the custome
 
 The API health endpoint (`/health`) reports whether RushDB or demo memory is in use. Install RushDB using the official instructions at [docs.rushdb.com](https://docs.rushdb.com/).
 
+## Facebook and Instagram chats
+
+The Facebook and Instagram tabs of the inbox show each conversation as a chat where you can read, reply, and delete single messages or whole chats. **Load older messages** imports the 25 most recent conversations per Page and account, with up to 20 messages each, from Meta. Attachments show as a placeholder.
+
+Deleting hides content in this app only: Meta does not let a business unsend it, so the customer keeps their copy. A deleted chat returns when the customer writes again. Deletions are recorded in `backend\.data\hidden.json`.
+
+## Mail
+
+In the inbox, the **Email** tab of the company that has a mailbox turns into a Gmail-style view of it. Other companies' Email tabs keep listing their support conversations. It reads the mailbox in `SMTP_USERNAME` / `SMTP_PASSWORD` in `backend\.env` over IMAP and SMTP, so it needs a Gmail or Google Workspace **app password** and no Google Cloud project. `MAIL_COMPANY_ID` names the one company whose users may read and send from that mailbox; if it is empty, nobody can. All Mail, Drafts, Sent, Spam and Trash must be set to "Show in IMAP" (the default). It offers folders and category tabs, labels, search with filters, conversations, reply and forward, attachments, autosaved drafts, undo send, bulk actions and keyboard shortcuts (press `?`). Gmail stays the source of truth; no mail is stored by the app.
+
+A mailbox is open only to that company's users. The shared customer support workspace does not share mail. Snooze, scheduled send, confidential mode, filters and signature settings are not included.
+
 ## AI replies
 
 The inbox composer includes an **AI reply** action powered by Omni Router's `free` model. It generates a draft from the latest 20 messages but does not send it automatically; review or edit the draft before choosing **Send**. Configure `OMNI_ROUTER_BASE_URL`, `OMNI_ROUTER_MODEL`, and optionally `OMNI_ROUTER_API_KEY` in `backend\.env`.
 
-Enable **AI auto-reply** in Workspace settings to send AI-generated responses automatically for new Gmail, Messenger, Instagram, and WhatsApp messages. The setting is off by default. Incoming messages are saved first; provider or AI failures are logged and do not remove the customer message.
+Turn on **AI auto-reply** (see Merchant features) to send AI-generated responses automatically for new Gmail, Messenger, Instagram, and WhatsApp messages to that merchant. Incoming messages are saved first; provider or AI failures are logged and do not remove the customer message.
+
+In the inbox, **AI auto-reply · all chats** switches every conversation on or off at once. The **this chat** switch above a conversation changes only that conversation, until the main switch is used again. Only the company's managers can change either one.
 
 The dashboard shows country, city, coordinates, and IP address where available. Direct app-created conversations capture the request IP and optionally resolve it through `IP_GEOLOCATION_URL`. Gmail and Meta provider APIs do not expose customer IP addresses, so those messages show “Unavailable” rather than using the provider server’s IP.
+
+## Gmail SMTP email delivery
+
+The shared inbox includes an Email workspace for SMTP composition and delivery history. Configure Gmail SMTP with a Google App Password (not the normal Gmail password):
+
+```env
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USERNAME=your-address@gmail.com
+SMTP_PASSWORD=your-gmail-app-password
+MAIL_FROM=your-address@gmail.com
+MAIL_FROM_NAME=Omni Channel Desk
+```
+
+1. Enable 2-Step Verification on the Gmail account.
+2. Open Google Account security settings, create an App Password, and copy it into `SMTP_PASSWORD`.
+3. Restart the FastAPI API after changing `backend\.env`.
+4. Open `Channels & integrations` or the Email workspace and use **Test SMTP connection**.
+
+The sender username and App Password are server-side environment secrets and are never returned by API responses or stored in email history records. Email attachments are limited to 10 MB each and 25 MB total; executable and arbitrary binary file types are rejected.
+
+Email API endpoints:
+
+- `POST /api/email/send` — send a multipart email with `to`, `cc`, `bcc`, `subject`, `text`, `html`, `company_id`, and optional `attachments` fields.
+- `GET /api/email/{email_id}?company_id=...` — retrieve delivery status for an organization.
+- `GET /api/email?company_id=...&status_filter=sent&search=...` — retrieve filtered sending history.
+- `GET /api/email/config` — read non-secret SMTP configuration status.
+- `POST /api/email/config/validate` — validate environment configuration without connecting.
+- `POST /api/email/test` — authenticate to Gmail SMTP and test the STARTTLS connection.
+
+All email endpoints require an authenticated user. Managers, operators, and super administrators can access them; super administrators must select a company. Records are tenant-isolated by organization. With RushDB configured, delivery metadata is stored under the `EMAIL` label; otherwise it is stored locally in `backend\.data\email_history.json`.
+
+Troubleshooting:
+
+- `SMTPAuthenticationError` usually means 2-Step Verification/App Password setup is incomplete or the App Password was revoked.
+- Confirm `SMTP_HOST=smtp.gmail.com` and `SMTP_PORT=587` for STARTTLS.
+- Allow outbound TCP port 587 and verify DNS/network access from the API host.
+- Gmail may block sign-in if the account security policy or workspace administrator disables App Passwords.
+- The API does not expose internal SMTP errors or credentials; inspect structured backend logs for failure type details.
 
 ## Structure
 

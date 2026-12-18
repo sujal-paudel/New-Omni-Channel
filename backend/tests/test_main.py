@@ -4,12 +4,26 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi import HTTPException
 
+from app.modules.auth.models import UserRecord, UserRole
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+
+SUPER_ADMIN = UserRecord(
+    id="test-super-admin",
+    name="Test Super Admin",
+    email="super-admin@example.com",
+    password_hash="unused",
+    role=UserRole.SUPER_ADMIN,
+    company_id="",
+    created_at=datetime.now(timezone.utc),
+)
 
 
 class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
@@ -52,7 +66,7 @@ class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
                 },
             ),
         ):
-            result = await main.generate_ai_reply("conv-1")
+            result = await main.generate_ai_reply("conv-1", SUPER_ADMIN)
 
         self.assertEqual(result.text, "Thanks for contacting us.")
         request = client.post.await_args
@@ -105,23 +119,21 @@ class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
                     "https://northstar.example/logo.png",
                 )
 
-    def test_workspace_settings_persist_shared_mode_and_active_company(self) -> None:
-        from app.main import WorkspaceSettingsInput, WorkspaceSettingsStore
+    def test_features_persist_and_revoking_permission_switches_them_off(self) -> None:
+        from app.main import FeatureStore
 
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "workspace.json"
-            store = WorkspaceSettingsStore(path)
-            updated = store.update(
-                WorkspaceSettingsInput(
-                    shared_inbox_enabled=False,
-                    active_company_id="brandcode-digital",
-                )
-            )
+            path = Path(directory) / "features.json"
+            store = FeatureStore(path)
+            self.assertFalse(store.get("brandcode-digital").ai_auto_reply_allowed)
 
-            restored = WorkspaceSettingsStore(path)
+            store.update("brandcode-digital", {"ai_auto_reply_allowed": True})
+            store.update("brandcode-digital", {"ai_auto_reply_enabled": True})
+            self.assertTrue(FeatureStore(path).get("brandcode-digital").ai_auto_reply_enabled)
 
-            self.assertFalse(updated.shared_inbox_enabled)
-            self.assertEqual(restored.get(), updated)
+            store.update("brandcode-digital", {"ai_auto_reply_allowed": False})
+            restored = store.update("brandcode-digital", {"ai_auto_reply_allowed": True})
+            self.assertFalse(restored.ai_auto_reply_enabled)
 
     async def test_ai_auto_reply_is_opt_in_and_sends_to_connected_channel(self) -> None:
         from app import main
@@ -134,9 +146,11 @@ class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch.object(
-                main.workspace_settings,
+                main.feature_store,
                 "get",
-                return_value=main.WorkspaceSettings(ai_auto_reply_enabled=True),
+                return_value=main.MerchantFeatures(
+                    company_id=conversation.company_id, ai_auto_reply_enabled=True
+                ),
             ),
             patch.object(main, "get_integration_service", return_value=integration),
             patch.object(
@@ -175,7 +189,16 @@ class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
                 {"status": lambda _self: status},
             )()),
         ):
-            report = main.dashboard_report("brandcode-digital")
+            manager = UserRecord(
+                id="test-user",
+                name="Test User",
+                email="test@example.com",
+                password_hash="unused",
+                role=UserRole.MANAGER,
+                company_id="brandcode-digital",
+                created_at=datetime.now(timezone.utc),
+            )
+            report = main.dashboard_report("brandcode-digital", manager)
 
         self.assertEqual(report["totals"]["companies"], 1)
         self.assertEqual(report["totals"]["conversations"], 3)
@@ -224,7 +247,7 @@ class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
             patch.object(main.integrations, "connected_for", return_value=True) as connected_for,
             patch.object(main.integrations, "send_message", new_callable=AsyncMock) as send_message,
         ):
-            updated = await main.send_message("conv-1", main.MessageInput(text="Demo reply"))
+            updated = await main.send_message("conv-1", main.MessageInput(text="Demo reply"), SUPER_ADMIN)
 
         connected_for.assert_not_called()
         send_message.assert_not_awaited()
@@ -245,6 +268,7 @@ class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
             updated = await main.send_message(
                 conversation.id,
                 main.MessageInput(text="Local follow-up"),
+                SUPER_ADMIN,
             )
 
         connected_for.assert_not_called()
@@ -266,7 +290,7 @@ class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
             patch.object(main.integrations, "send_message", new_callable=AsyncMock) as send_message,
         ):
             with self.assertRaises(HTTPException) as raised:
-                await main.send_message("conv-3", main.MessageInput(text="Reply"))
+                await main.send_message("conv-3", main.MessageInput(text="Reply"), SUPER_ADMIN)
 
         self.assertEqual(raised.exception.status_code, 422)
         send_message.assert_not_awaited()
@@ -282,7 +306,7 @@ class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
         )
         with patch.object(main.integrations, "connected_for", return_value=True):
             with self.assertRaises(HTTPException) as raised:
-                await main.send_whatsapp_template(body)
+                await main.send_whatsapp_template(body, SUPER_ADMIN)
 
         self.assertEqual(raised.exception.status_code, 422)
         self.assertIn("opted in", raised.exception.detail)
@@ -324,7 +348,8 @@ class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
                     template_name="welcome_message",
                     language_code="en_US",
                     confirmed_opt_in=True,
-                )
+                ),
+                SUPER_ADMIN,
             )
 
         self.assertEqual((result["sent"], result["failed"]), (1, 1))
@@ -332,3 +357,52 @@ class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(test_store.get(first.id).messages), 1)
         self.assertEqual(len(test_store.get(second.id).messages), 0)
         self.assertEqual(send_template.await_count, 2)
+
+    def test_rushdb_failures_return_service_unavailable_for_sync_and_dashboard(self) -> None:
+        from fastapi.testclient import TestClient
+        from rushdb.common import RushDBError
+
+        from app import main
+        from app import legacy_main
+        from app.modules.auth.models import UserRecord, UserRole
+        from datetime import datetime, timezone
+
+        company = main.Company(
+            id="test-merchant",
+            name="Test Merchant",
+            website="https://merchant.example/",
+        )
+        test_store = MagicMock()
+        test_store.list.side_effect = RushDBError("HTTP 502", status=502)
+        integration_service = MagicMock()
+        integration_service.sync_gmail = AsyncMock()
+        super_admin = UserRecord(
+            id="test-super-admin",
+            name="Test Super Admin",
+            email="super-admin@example.com",
+            password_hash="unused",
+            role=UserRole.SUPER_ADMIN,
+            company_id="",
+            created_at=datetime.now(timezone.utc),
+        )
+
+        with (
+            patch.dict(main.app.dependency_overrides, {legacy_main._authenticated_user: lambda: super_admin}),
+            patch.object(main, "store", test_store),
+            patch.object(main, "companies") as company_store,
+            patch.object(main, "get_integration_service", return_value=integration_service),
+        ):
+            company_store.list.return_value = [company]
+            client = TestClient(main.app, raise_server_exceptions=False)
+
+            sync_response = client.post("/api/integrations/sync")
+            conversations_response = client.get(
+                f"/api/conversations?company_id={company.id}"
+            )
+            dashboard_response = client.get(
+                f"/api/dashboard?company_id={company.id}"
+            )
+
+        self.assertEqual(sync_response.status_code, 503)
+        self.assertEqual(conversations_response.status_code, 503)
+        self.assertEqual(dashboard_response.status_code, 503)
