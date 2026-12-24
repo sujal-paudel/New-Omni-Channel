@@ -3,6 +3,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel
 
+from ...core.ids import BYTECODE_COMPANY_ID
+
 
 class UserRole(StrEnum):
     SUPER_ADMIN = "super_admin"
@@ -21,7 +23,7 @@ class UserRecord(BaseModel):
     email: str
     password_hash: str
     role: UserRole = UserRole.OPERATOR
-    company_id: str = "bytecode-developers"
+    company_id: str = BYTECODE_COMPANY_ID
     active: bool = True
     created_at: datetime
 

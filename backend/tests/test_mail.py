@@ -17,6 +17,7 @@ from app.main import app
 from app.modules.auth.models import UserRecord, UserRole
 from app.modules.mail import service
 from app.modules.mail.service import decode_mailbox, encode_mailbox
+from app.core.ids import BRANDCODE_COMPANY_ID, BYTECODE_COMPANY_ID
 
 
 def raw_message() -> bytes:
@@ -105,7 +106,7 @@ class MailTests(unittest.TestCase):
                 {
                     "SMTP_USERNAME": "shop@example.com",
                     "SMTP_PASSWORD": "abcd efgh ijkl mnop",
-                    "MAIL_COMPANY_ID": "bytecode-developers",
+                    "MAIL_COMPANY_ID": BYTECODE_COMPANY_ID,
                 },
             ),
             patch.object(service, "sign_in", return_value=self.imap),
@@ -116,7 +117,7 @@ class MailTests(unittest.TestCase):
         self.previous_overrides = app.dependency_overrides.copy()
         self.sign_in_as(UserRole.MANAGER)
         self.client = TestClient(app)
-        self.base = "/api/mail/bytecode-developers"
+        self.base = f"/api/mail/{BYTECODE_COMPANY_ID}"
 
     def tearDown(self) -> None:
         for item in self.patches:
@@ -131,7 +132,7 @@ class MailTests(unittest.TestCase):
             email="user@example.com",
             password_hash="unused",
             role=role,
-            company_id="bytecode-developers",
+            company_id=BYTECODE_COMPANY_ID,
             created_at=datetime.now(timezone.utc),
         )
 
@@ -142,7 +143,7 @@ class MailTests(unittest.TestCase):
         return [(folder, args[1]) for command, folder, args, _ in self.imap.commands if command == "MOVE"]
 
     def test_another_companys_mail_is_refused(self) -> None:
-        response = self.client.get("/api/mail/brandcode-digital/threads")
+        response = self.client.get(f"/api/mail/{BRANDCODE_COMPANY_ID}/threads")
 
         self.assertEqual(response.status_code, 403)
         self.assertEqual(self.imap.commands, [])

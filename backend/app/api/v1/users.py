@@ -1,4 +1,4 @@
-from uuid import uuid4
+from ...core.ids import new_id
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -6,7 +6,7 @@ from ...dependencies import get_auth_service, get_current_user
 from ...core.permissions import is_super_admin, is_manager
 from ...modules.auth.models import UserRecord, UserRole
 from ...modules.auth.schemas import AuthUser
-from ...modules.users.schemas import Merchant, MerchantCreate, UserCreate, UserUpdate
+from ...modules.users.schemas import Merchant, MerchantCreate, MerchantUpdate, UserCreate, UserUpdate
 from ...legacy_main import companies
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -52,7 +52,7 @@ def create_user(body: UserCreate, user: UserRecord = Depends(get_current_user)):
         company_id = user.company_id
 
     created = repository.create(
-        user_id=f"usr-{uuid4().hex[:12]}",
+        user_id=new_id(),
         name=body.name,
         email=body.email.lower(),
         password_hash=get_auth_service()._password_hash(body.password),
@@ -91,6 +91,20 @@ def update_user(user_id: str, body: UserUpdate, user: UserRecord = Depends(get_c
     return get_auth_service().public_user(updated)
 
 
+@router.delete("/{user_id}", status_code=204)
+def delete_user(user_id: str, user: UserRecord = Depends(get_current_user)):
+    _require_super_admin(user)
+    if user_id == user.id:
+        raise HTTPException(status_code=400, detail="You cannot delete your own account.")
+    repository = get_auth_service().repository
+    existing = repository.get_by_id(user_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    if existing.role == UserRole.SUPER_ADMIN:
+        raise HTTPException(status_code=403, detail="Super administrator accounts cannot be deleted.")
+    repository.delete(user_id)
+
+
 @router.get("/merchants", response_model=list[Merchant])
 def list_merchants(user: UserRecord = Depends(get_current_user)):
     _require_super_admin(user)
@@ -109,7 +123,7 @@ def create_merchant(body: MerchantCreate, user: UserRecord = Depends(get_current
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     manager = repository.create(
-        user_id=f"usr-{uuid4().hex[:12]}",
+        user_id=new_id(),
         name=body.manager_name,
         email=body.manager_email.lower(),
         password_hash=get_auth_service()._password_hash(body.manager_password),
@@ -120,3 +134,25 @@ def create_merchant(body: MerchantCreate, user: UserRecord = Depends(get_current
         "merchant": Merchant(id=merchant.id, name=merchant.name, website=str(merchant.website), logo_url=merchant.logo_url).model_dump(),
         "manager": get_auth_service().public_user(manager).model_dump(),
     }
+
+
+@router.put("/merchants/{company_id}", response_model=Merchant)
+def update_merchant(company_id: str, body: MerchantUpdate, user: UserRecord = Depends(get_current_user)):
+    _require_super_admin(user)
+    try:
+        item = companies.update(company_id, body.name, body.website, body.logo_url)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Merchant not found.") from exc
+    return Merchant(id=item.id, name=item.name, website=str(item.website), logo_url=item.logo_url)
+
+
+@router.delete("/merchants/{company_id}", status_code=204)
+def delete_merchant(company_id: str, user: UserRecord = Depends(get_current_user)):
+    _require_super_admin(user)
+    if user.company_id == company_id:
+        raise HTTPException(status_code=400, detail="You cannot delete your own merchant.")
+    try:
+        companies.delete(company_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Merchant not found.") from exc
+    get_auth_service().repository.delete_by_company(company_id)

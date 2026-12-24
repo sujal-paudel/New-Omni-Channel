@@ -16,6 +16,7 @@ from cryptography.fernet import Fernet
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.integrations import IntegrationError, IntegrationService, OAuthStates, TokenVault
+from app.core.ids import BRANDCODE_COMPANY_ID
 
 
 class TokenVaultTests(unittest.TestCase):
@@ -68,9 +69,9 @@ class OAuthStateTests(unittest.IsolatedAsyncioTestCase):
 
     def test_oauth_state_retains_company_scope(self) -> None:
         states = OAuthStates()
-        state = states.issue("meta", "brandcode-digital")
+        state = states.issue("meta", BRANDCODE_COMPANY_ID)
 
-        self.assertEqual(states.consume_company(state, "meta"), "brandcode-digital")
+        self.assertEqual(states.consume_company(state, "meta"), BRANDCODE_COMPANY_ID)
         self.assertIsNone(states.consume_company(state, "meta"))
 
     def test_provider_credentials_are_isolated_by_company(self) -> None:
@@ -85,10 +86,10 @@ class OAuthStateTests(unittest.IsolatedAsyncioTestCase):
             vault = TokenVault()
             states = OAuthStates()
             bytecode = IntegrationService(vault=vault, states=states)
-            brandcode = IntegrationService("brandcode-digital", vault, states)
+            brandcode = IntegrationService(BRANDCODE_COMPANY_ID, vault, states)
             vault.set("gmail", {"email": "support@bytecodedevelopers.com"})
             vault.set(
-                "brandcode-digital:gmail",
+                f"{BRANDCODE_COMPANY_ID}:gmail",
                 {"email": "support@brandcodedigital.com.np"},
             )
 
@@ -275,6 +276,16 @@ class MetaWebhookTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(message.channel, "facebook")
         self.assertEqual(message.provider_account_id, "page-1")
         self.assertEqual(message.provider_recipient_id, "person-1")
+
+    def test_ignores_echoes_of_our_own_messages(self) -> None:
+        payload = {
+            "object": "page",
+            "entry": [{"id": "page-1", "messaging": [{
+                "sender": {"id": "page-1"}, "timestamp": 1,
+                "message": {"mid": "m1", "text": "AI reply", "is_echo": True},
+            }]}],
+        }
+        self.assertEqual(self.service.parse_meta_webhook(payload), [])
 
     def test_checks_meta_webhook_signature(self) -> None:
         body = b'{"object":"page","entry":[]}'

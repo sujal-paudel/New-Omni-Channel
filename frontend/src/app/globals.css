@@ -552,7 +552,6 @@ kbd { color: #858d93; font: 9px var(--font-body); background: #f7f8f8; border: 1
 .smtp-setting-grid small { color: #929b96; font-size: 8px; }.smtp-setting-grid strong { overflow-wrap: anywhere; color: #53635b; font-size: 9px; }
 @media (max-width: 650px) { .smtp-setting-grid { grid-template-columns: 1fr 1fr; } }.sa-feature-toggle { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; }.sa-feature-toggle input { width: 16px; height: 16px; accent-color: var(--green); cursor: pointer; }.sa-feature-toggle > span { display: flex; flex-direction: column; gap: 3px; }.sa-feature-toggle small { color: #929ba1; font-size: 8px; }
 .history-row { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 20px 2px; font-size: 9px; color: var(--muted); }
-.chat-delete { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; margin-right: 8px; height: 28px; padding: 0 8px; border: 1px solid #e3e7e5; border-radius: 7px; background: #fff; color: #b3261e; font-size: 9px; font-weight: 600; cursor: pointer; }
 .message-delete { align-self: flex-start; display: grid; place-items: center; width: 22px; height: 22px; margin-top: 2px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #9aa29e; cursor: pointer; opacity: 0; }
 .message-outgoing .message-delete { align-self: flex-end; }
 .message-row:hover .message-delete, .message-delete:focus-visible { opacity: 1; }
@@ -566,3 +565,29 @@ kbd { color: #858d93; font: 9px var(--font-body); background: #f7f8f8; border: 1
 .team-form { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .team-form .primary-button { grid-column: 1 / -1; justify-self: end; }
 @media (max-width: 640px) { .team-form { grid-template-columns: 1fr; } .team-form .primary-button { justify-self: stretch; justify-content: center; } }
+
+.more-menu-wrap { position: relative; display: inline-flex; }
+.thread-header > .more-menu-wrap { margin-left: auto; }
+.more-menu { position: absolute; z-index: 15; min-width: 130px; padding: 4px; border: 1px solid #e3e7e5; border-radius: 9px; background: #fff; box-shadow: 0 10px 30px #11221e22; display: flex; flex-direction: column; }
+.message-menu .more-menu { top: 24px; }
+.more-menu button { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border: 0; border-radius: 6px; background: transparent; color: #4d555b; font-size: 10px; font-weight: 600; cursor: pointer; text-align: left; }
+.more-menu button:hover { background: #f4f5f5; }
+.more-menu button.danger { color: #b3261e; }
+.more-menu button.danger:hover { background: #fdecea; }
+.message-menu:has(.more-menu) .message-delete { opacity: 1; }
+.reply-preview { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; padding: 6px 10px; border-left: 3px solid var(--green); border-radius: 6px; background: #f4f5f5; color: #59636a; font-size: 10px; }
+.reply-preview button { border: 0; background: transparent; color: #9aa29e; cursor: pointer; display: grid; }
+.bubble-line { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.message-outgoing .bubble-line > .message-menu { order: -1; }
+.bubble-line > .message-bubble { min-width: 0; overflow-wrap: anywhere; }
+.bubble-line .message-delete { align-self: center; margin-top: 0; }
+.message-menu .more-menu { top: 26px; }
+.chat-delete { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; margin-right: 8px; height: 28px; padding: 0 8px; border: 1px solid #e3e7e5; border-radius: 7px; background: #fff; color: #b3261e; font-size: 9px; font-weight: 600; cursor: pointer; }
+.folder-unread { margin-left: 6px; min-width: 16px; height: 16px; padding: 0 5px; display: inline-grid; place-items: center; border-radius: 8px; background: var(--green); color: #fff; font-size: 9px; font-weight: 700; line-height: 1; }
+.mail-row-wrap { display: flex; align-items: center; gap: 4px; }
+.mail-row-wrap .conversation-row { flex: 1; min-width: 0; }
+.mail-row-check, .list-section-label > input[type="checkbox"] { flex: 0 0 auto; width: 14px; height: 14px; margin: 0 2px 0 4px; accent-color: var(--green); cursor: pointer; }
+.mail-bulk-bar { gap: 8px; background: #eef6f3; border-radius: 8px; }
+.mail-row-wrap:hover > .message-delete, .mail-row-wrap > .message-delete:focus-visible { opacity: 1; }
+.list-pagination { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 6px 4px; color: #91999f; font-size: 10px; }
+.list-pagination .secondary-button { height: 28px; padding: 0 10px; font-size: 10px; }

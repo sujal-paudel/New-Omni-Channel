@@ -11,6 +11,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi import HTTPException
 
 from app.modules.auth.models import UserRecord, UserRole
+from app.core.ids import BYTECODE_COMPANY_ID, BRANDCODE_COMPANY_ID, is_uuid
+from app.modules.inbox.conversation_store import DEMO_CHAT
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -34,8 +36,8 @@ class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
             test_store = ConversationStore()
 
         self.assertEqual(len(test_store.list()), 6)
-        self.assertEqual(len(test_store.list("bytecode-developers")), 3)
-        self.assertEqual(len(test_store.list("brandcode-digital")), 3)
+        self.assertEqual(len(test_store.list(BYTECODE_COMPANY_ID)), 3)
+        self.assertEqual(len(test_store.list(BRANDCODE_COMPANY_ID)), 3)
         self.assertTrue(all(
             message.country and message.city and message.location and message.ip_address
             for conversation in test_store.list()
@@ -60,18 +62,18 @@ class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
             patch.dict(
                 os.environ,
                 {
-                    "OMNI_ROUTER_BASE_URL": "https://api.omnirouter.ai/v1",
-                    "OMNI_ROUTER_MODEL": "free",
-                    "OMNI_ROUTER_API_KEY": "",
+                    "OMNIROUTE_BASE_URL": "http://localhost:20128/v1",
+                    "OMNIROUTE_MODEL": "auto",
+                    "OMNIROUTE_API_KEY": "",
                 },
             ),
         ):
-            result = await main.generate_ai_reply("conv-1", SUPER_ADMIN)
+            result = await main.generate_ai_reply(DEMO_CHAT[1], SUPER_ADMIN)
 
         self.assertEqual(result.text, "Thanks for contacting us.")
         request = client.post.await_args
-        self.assertEqual(request.args[0], "https://api.omnirouter.ai/v1/chat/completions")
-        self.assertEqual(request.kwargs["json"]["model"], "free")
+        self.assertEqual(request.args[0], "http://localhost:20128/v1/chat/completions")
+        self.assertEqual(request.kwargs["json"]["model"], "auto")
         self.assertEqual(request.kwargs["json"]["messages"][2]["role"], "user")
 
     async def test_ip_geolocation_returns_country_city_and_coordinates(self) -> None:
@@ -109,7 +111,7 @@ class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
             )
             restored = CompanyStore(path)
 
-            self.assertEqual(company.id, "northstar-studio")
+            self.assertTrue(is_uuid(company.id))
             self.assertEqual(company.logo_url, "https://northstar.example/logo.png")
             self.assertEqual(restored.get(company.id), company)
             with self.assertRaises(ValueError):
@@ -125,20 +127,20 @@ class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "features.json"
             store = FeatureStore(path)
-            self.assertFalse(store.get("brandcode-digital").ai_auto_reply_allowed)
+            self.assertFalse(store.get(BRANDCODE_COMPANY_ID).ai_auto_reply_allowed)
 
-            store.update("brandcode-digital", {"ai_auto_reply_allowed": True})
-            store.update("brandcode-digital", {"ai_auto_reply_enabled": True})
-            self.assertTrue(FeatureStore(path).get("brandcode-digital").ai_auto_reply_enabled)
+            store.update(BRANDCODE_COMPANY_ID, {"ai_auto_reply_allowed": True})
+            store.update(BRANDCODE_COMPANY_ID, {"ai_auto_reply_enabled": True})
+            self.assertTrue(FeatureStore(path).get(BRANDCODE_COMPANY_ID).ai_auto_reply_enabled)
 
-            store.update("brandcode-digital", {"ai_auto_reply_allowed": False})
-            restored = store.update("brandcode-digital", {"ai_auto_reply_allowed": True})
+            store.update(BRANDCODE_COMPANY_ID, {"ai_auto_reply_allowed": False})
+            restored = store.update(BRANDCODE_COMPANY_ID, {"ai_auto_reply_allowed": True})
             self.assertFalse(restored.ai_auto_reply_enabled)
 
     async def test_ai_auto_reply_is_opt_in_and_sends_to_connected_channel(self) -> None:
         from app import main
 
-        conversation = main.store.get("conv-1")
+        conversation = main.store.get(DEMO_CHAT[2])
         assert conversation is not None
         integration = MagicMock()
         integration.connected_for.return_value = True
@@ -168,6 +170,7 @@ class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
             conversation.id,
             "AI response",
             "provider-message-id",
+            ai_generated=True,
         )
 
     def test_dashboard_report_returns_company_totals_and_latest_messages(self) -> None:
@@ -195,24 +198,24 @@ class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
                 email="test@example.com",
                 password_hash="unused",
                 role=UserRole.MANAGER,
-                company_id="brandcode-digital",
+                company_id=BRANDCODE_COMPANY_ID,
                 created_at=datetime.now(timezone.utc),
             )
-            report = main.dashboard_report("brandcode-digital", manager)
+            report = main.dashboard_report(BRANDCODE_COMPANY_ID, manager)
 
         self.assertEqual(report["totals"]["companies"], 1)
         self.assertEqual(report["totals"]["conversations"], 3)
         self.assertEqual(report["totals"]["messages"], 3)
         self.assertEqual(report["channels"]["email"], 1)
         self.assertEqual(len(report["latest_messages"]), 3)
-        self.assertEqual(report["latest_messages"][0]["company_id"], "brandcode-digital")
+        self.assertEqual(report["latest_messages"][0]["company_id"], BRANDCODE_COMPANY_ID)
 
     def test_inbound_threads_with_same_provider_id_are_separate_by_company(self) -> None:
         from app.main import ConversationStore
 
         with patch.dict(os.environ, {"RUSHDB_API_KEY": "", "RUSHDB_ENGINE_URL": ""}):
             test_store = ConversationStore()
-        for company_id in ("bytecode-developers", "brandcode-digital"):
+        for company_id in (BYTECODE_COMPANY_ID, BRANDCODE_COMPANY_ID):
             test_store.receive_external_message(
                 channel="email",
                 thread_id="gmail:thread-1",
@@ -224,16 +227,16 @@ class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
                 company_id=company_id,
             )
 
-        bytecode_threads = test_store.list("bytecode-developers")
-        brandcode_threads = test_store.list("brandcode-digital")
+        bytecode_threads = test_store.list(BYTECODE_COMPANY_ID)
+        brandcode_threads = test_store.list(BRANDCODE_COMPANY_ID)
         self.assertEqual(len(bytecode_threads), 4)
         self.assertEqual(len(brandcode_threads), 4)
         self.assertTrue(any(
-            thread.messages[-1].text == "Message for bytecode-developers"
+            thread.messages[-1].text == f"Message for {BYTECODE_COMPANY_ID}"
             for thread in bytecode_threads
         ))
         self.assertTrue(any(
-            thread.messages[-1].text == "Message for brandcode-digital"
+            thread.messages[-1].text == f"Message for {BRANDCODE_COMPANY_ID}"
             for thread in brandcode_threads
         ))
 
@@ -247,7 +250,7 @@ class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
             patch.object(main.integrations, "connected_for", return_value=True) as connected_for,
             patch.object(main.integrations, "send_message", new_callable=AsyncMock) as send_message,
         ):
-            updated = await main.send_message("conv-1", main.MessageInput(text="Demo reply"), SUPER_ADMIN)
+            updated = await main.send_message(DEMO_CHAT[1], main.MessageInput(text="Demo reply"), SUPER_ADMIN)
 
         connected_for.assert_not_called()
         send_message.assert_not_awaited()
@@ -280,7 +283,7 @@ class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
             from app import main
 
         test_store = main.ConversationStore()
-        conversation = test_store.get("conv-3")
+        conversation = test_store.get(DEMO_CHAT[3])
         assert conversation is not None
         conversation.source = "provider"
         conversation.provider_thread_id = "whatsapp:phone-1:15551234567"
@@ -290,7 +293,7 @@ class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
             patch.object(main.integrations, "send_message", new_callable=AsyncMock) as send_message,
         ):
             with self.assertRaises(HTTPException) as raised:
-                await main.send_message("conv-3", main.MessageInput(text="Reply"), SUPER_ADMIN)
+                await main.send_message(DEMO_CHAT[3], main.MessageInput(text="Reply"), SUPER_ADMIN)
 
         self.assertEqual(raised.exception.status_code, 422)
         send_message.assert_not_awaited()
@@ -300,7 +303,7 @@ class MessageDispatchTests(unittest.IsolatedAsyncioTestCase):
             from app import main
 
         body = main.WhatsAppTemplateInput(
-            conversation_ids=["conv-3"],
+            conversation_ids=[DEMO_CHAT[3]],
             template_name="welcome_message",
             language_code="en_US",
         )

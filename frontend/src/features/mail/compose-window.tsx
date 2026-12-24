@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Bold, Italic, Link2, List, ListOrdered, Maximize2, Minimize2, Minus, Paperclip, RemoveFormatting, Trash2, Underline, X } from "lucide-react";
 import type { ComposeData, ExistingAttachment, MailApi, NewAttachment } from "./api";
 
-const MAX_BYTES = 25 * 1024 * 1024;
+export const MAX_BYTES = 25 * 1024 * 1024;
 
 export function emptyCompose(overrides: Partial<ComposeData> = {}): ComposeData {
   return { to: "", cc: "", bcc: "", subject: "", html: "", draft_id: null, reply_to_message_id: null, attachments: [], existing_attachments: [], ...overrides };
@@ -16,7 +16,7 @@ export function formatSize(bytes: number) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-function readFile(file: File): Promise<NewAttachment> {
+export function readFile(file: File): Promise<NewAttachment> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve({ filename: file.name, content_type: file.type || "application/octet-stream", size: file.size, data: String(reader.result).split(",", 2)[1] ?? "" });
@@ -31,11 +31,9 @@ type Props = {
   onClose: () => void;
   onSend: (data: ComposeData) => void;
   onDraftsChanged: () => void;
-  /** Set when the window is reopened after "Undo send". */
-  restored?: boolean;
 };
 
-export function ComposeWindow({ api, initial, onClose, onSend, onDraftsChanged, restored = false }: Props) {
+export function ComposeWindow({ api, initial, onClose, onSend, onDraftsChanged }: Props) {
   const [to, setTo] = useState(initial.to);
   const [cc, setCc] = useState(initial.cc);
   const [bcc, setBcc] = useState(initial.bcc);
@@ -52,7 +50,7 @@ export function ComposeWindow({ api, initial, onClose, onSend, onDraftsChanged, 
   const draftId = useRef(initial.draft_id);
   const current = useRef<ComposeData>(initial);
   const saving = useRef<Promise<void>>(Promise.resolve());
-  const dirty = useRef(restored);
+  const dirty = useRef(false);
   const finished = useRef(false);
 
   useEffect(() => {

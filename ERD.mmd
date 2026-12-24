@@ -1,0 +1,110 @@
+erDiagram
+    COMPANY {
+        uuid id PK
+        string name
+        string website
+        string logo_url
+    }
+
+    USER {
+        uuid id PK
+        uuid company_id FK "empty for super admin"
+        string name
+        string email
+        string password_hash
+        enum role "super_admin or manager or operator"
+        boolean active
+        datetime created_at
+    }
+
+    MERCHANT_FEATURES {
+        uuid company_id PK
+        boolean ai_auto_reply_allowed "set by super admin"
+        boolean ai_auto_reply_enabled "set by company manager"
+        json ai_auto_reply_chats "per chat override"
+        boolean shared_inbox_allowed
+        boolean shared_inbox_enabled
+    }
+
+    CONVERSATION {
+        uuid id PK
+        uuid company_id FK
+        string name
+        string email
+        string channel "facebook instagram whatsapp email"
+        string avatar
+        string preview
+        datetime last_message_at "newest message time"
+        int unread
+        string status
+        string source "demo manual provider"
+        string provider_thread_id
+        string provider_account_id
+        string provider_recipient_id
+        string subject
+        string ip_address
+        string country
+        string city
+        string location
+    }
+
+    MESSAGE {
+        uuid id PK
+        uuid conversation_id FK
+        string text
+        string author "customer or agent"
+        boolean ai_generated "true when AI sent it"
+        datetime created_at "stored UTC"
+        string provider_id "id at Meta or Gmail"
+        string reply_to_header
+        string ip_address
+        string country
+        string city
+        string location
+    }
+
+    HIDDEN_ITEM {
+        string key PK "provider id or message uuid"
+        string kind "message or conversation"
+    }
+
+    PROVIDER_CREDENTIAL {
+        string vault_key PK "company uuid and provider"
+        uuid company_id FK
+        string provider "gmail or meta"
+        encrypted_json credentials "OAuth tokens"
+    }
+
+    MAIL_AUTO_REPLY {
+        uuid company_id PK
+        boolean enabled
+        int since "epoch ms"
+        json threads "per thread override"
+        json replied "answered message ids"
+        json daily "replies per day"
+    }
+
+    EMAIL_RECORD {
+        uuid app_id PK
+        uuid organization_id FK
+        string sender
+        json recipients
+        json cc
+        json bcc
+        string subject
+        json attachments
+        string status
+        datetime created_at
+        datetime sent_at
+        string failure_reason
+    }
+
+    COMPANY ||--o{ USER : "employs"
+    COMPANY ||--o| MERCHANT_FEATURES : "has switches"
+    COMPANY ||--o{ CONVERSATION : "owns"
+    COMPANY ||--o{ PROVIDER_CREDENTIAL : "connects"
+    COMPANY ||--o| MAIL_AUTO_REPLY : "has mailbox auto-reply"
+    COMPANY ||--o{ EMAIL_RECORD : "sends"
+    CONVERSATION ||--o{ MESSAGE : "contains"
+    CONVERSATION ||--o{ HIDDEN_ITEM : "deleted chats"
+    MESSAGE ||--o{ HIDDEN_ITEM : "deleted messages"

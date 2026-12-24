@@ -57,7 +57,7 @@ type Company = {
   logo_url: string;
 };
 
-const DEFAULT_COMPANY_ID = "bytecode-developers";
+const DEFAULT_COMPANY_ID = "af27656e-a4f9-5c0b-9088-18f3214dcfca";
 
 function authHeaders(contentType?: string): HeadersInit {
   const token = window.localStorage.getItem("omni_auth_token") ?? "";

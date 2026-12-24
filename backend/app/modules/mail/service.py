@@ -168,6 +168,15 @@ def _header(message: EmailMessage, name: str) -> str:
         return ""
 
 
+def _automated(message: EmailMessage) -> bool:
+    """Mail sent by a machine or a list; answering it automatically would loop or annoy."""
+    return (
+        _header(message, "auto-submitted").strip().lower() not in ("", "no")
+        or _header(message, "precedence").strip().lower() in ("bulk", "list", "junk", "auto_reply")
+        or bool(_header(message, "list-unsubscribe") or _header(message, "x-autoreply") or _header(message, "x-autorespond"))
+    )
+
+
 def _addresses(message: EmailMessage, name: str) -> list[dict[str, str]]:
     try:
         header = message.get(name)
@@ -563,6 +572,7 @@ class GmailMailbox:
             "html": html,
             "text": plain,
             "attachments": attachments,
+            "automated": _automated(message),
         }
 
     def _raw(self, message_id: str) -> bytes:
@@ -640,6 +650,8 @@ class GmailMailbox:
                 if value.strip():
                     message[header] = value.strip().rstrip(",")
             message["Subject"] = body.subject
+            if body.automated:
+                message["Auto-Submitted"] = "auto-replied"
             if body.reply_to_message_id:
                 original = message_from_bytes(self._raw(body.reply_to_message_id), policy=policy.default)
                 original_id = _header(original, "message-id").strip()

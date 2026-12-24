@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import imaplib
-import os
 from collections.abc import Iterator
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from ...core.permissions import is_super_admin
-from ...dependencies import get_companies, get_current_user
+from ...core.permissions import require_manager
+from ...dependencies import get_companies, get_current_user, get_feature_store
 from ...modules.auth.models import UserRecord
-from ...modules.mail.schemas import ComposeInput, LabelInput, ThreadActionInput
+from ...modules.mail import auto_reply
+from ...modules.mail.config import mailbox_account
+from ...modules.mail.schemas import AutoReplyInput, ComposeInput, LabelInput, ThreadActionInput
 from ...modules.mail.service import GmailMailbox, content_disposition
 
 # Handlers are plain functions: IMAP and SMTP block, so FastAPI runs them in worker threads.
@@ -27,13 +29,10 @@ def require_mailbox_access(company_id: str, user: UserRecord = Depends(get_curre
 
 
 def _account(company_id: str) -> tuple[str, str]:
-    """The one mailbox configured in backend/.env, open only to the company named there."""
-    address = os.getenv("SMTP_USERNAME", "").strip()
-    # Google shows app passwords in groups separated by spaces.
-    password = "".join(os.getenv("SMTP_PASSWORD", "").split())
-    if company_id != os.getenv("MAIL_COMPANY_ID", "").strip() or not address or not password:
+    account = mailbox_account(company_id)
+    if account is None:
         raise HTTPException(status_code=409, detail="No mailbox is set up for this company.")
-    return address, password
+    return account
 
 
 def get_mailbox(company_id: str = Depends(require_mailbox_access)) -> Iterator[GmailMailbox]:
@@ -130,3 +129,45 @@ def draft_for_message(message_id: str, mailbox: GmailMailbox = Depends(get_mailb
 @router.delete("/drafts/{draft_id}", status_code=204)
 def delete_draft(draft_id: str, mailbox: GmailMailbox = Depends(get_mailbox)):
     mailbox.delete_draft(draft_id)
+
+
+def _auto_reply_state(company_id: str) -> dict:
+    record = auto_reply.store.get(company_id)
+    return {
+        "allowed": get_feature_store().get(company_id).ai_auto_reply_allowed,
+        "enabled": record["enabled"],
+        "threads": record["threads"],
+    }
+
+
+@router.post("/threads/{thread_id}/ai-reply")
+def ai_reply(thread_id: str, company_id: str = Depends(require_mailbox_access), mailbox: GmailMailbox = Depends(get_mailbox)):
+    return {"text": auto_reply.generate_reply(company_id, mailbox, mailbox.thread(thread_id)["messages"])}
+
+
+@router.get("/auto-reply")
+def get_auto_reply(company_id: str = Depends(require_mailbox_access)):
+    return _auto_reply_state(company_id)
+
+
+@router.put("/auto-reply")
+def set_auto_reply(
+    body: AutoReplyInput,
+    company_id: str = Depends(require_mailbox_access),
+    user: UserRecord = Depends(get_current_user),
+):
+    require_manager(user)
+    if body.enabled and not get_feature_store().get(company_id).ai_auto_reply_allowed:
+        raise HTTPException(status_code=403, detail="The super administrator has not enabled this feature for your company.")
+    if body.thread_id:
+        auto_reply.store.set_thread(company_id, body.thread_id, body.enabled)
+    else:
+        auto_reply.store.set_enabled(company_id, body.enabled)
+    return _auto_reply_state(company_id)
+
+
+@router.post("/auto-reply/run")
+def run_auto_reply(company_id: str = Depends(require_mailbox_access), mailbox: GmailMailbox = Depends(get_mailbox)):
+    if not get_feature_store().get(company_id).ai_auto_reply_allowed:
+        return {"sent": 0}
+    return {"sent": auto_reply.run(company_id, mailbox)}

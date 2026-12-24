@@ -63,3 +63,24 @@ class UserRepository:
             temporary.write_text(json.dumps([item.model_dump(mode="json") for item in users], indent=2), encoding="utf-8")
             os.replace(temporary, self.path)
             return updated
+
+    def delete_by_company(self, company_id: str) -> int:
+        """Remove every non-super-admin account belonging to a company."""
+        with self._lock:
+            users = self.list()
+            remaining = [u for u in users if not (u.company_id == company_id and u.role != UserRole.SUPER_ADMIN)]
+            if len(remaining) != len(users):
+                temporary = self.path.with_suffix(".tmp")
+                temporary.write_text(json.dumps([item.model_dump(mode="json") for item in remaining], indent=2), encoding="utf-8")
+                os.replace(temporary, self.path)
+            return len(users) - len(remaining)
+
+    def delete(self, user_id: str) -> None:
+        with self._lock:
+            users = self.list()
+            remaining = [u for u in users if u.id != user_id]
+            if len(remaining) == len(users):
+                raise KeyError(user_id)
+            temporary = self.path.with_suffix(".tmp")
+            temporary.write_text(json.dumps([item.model_dump(mode="json") for item in remaining], indent=2), encoding="utf-8")
+            os.replace(temporary, self.path)

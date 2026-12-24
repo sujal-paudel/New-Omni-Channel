@@ -13,6 +13,8 @@ from app import legacy_main
 from app.integrations.provider_service import IntegrationService
 from app.main import app
 from app.modules.auth.models import UserRecord, UserRole
+from app.modules.inbox.conversation_store import DEMO_CHAT
+from app.core.ids import BYTECODE_COMPANY_ID, BRANDCODE_COMPANY_ID
 
 META_ITEM = {
     "participants": {"data": [{"id": "page1", "name": "Shop"}, {"id": "psid9", "name": "Ada"}]},
@@ -42,7 +44,7 @@ class ChatTests(unittest.TestCase):
         for item in self.patches:
             item.start()
         self.previous_overrides = app.dependency_overrides.copy()
-        self.sign_in("bytecode-developers")
+        self.sign_in(BYTECODE_COMPANY_ID)
         self.client = TestClient(app)
 
     def tearDown(self) -> None:
@@ -64,7 +66,7 @@ class ChatTests(unittest.TestCase):
         )
 
     def load(self):
-        return self.client.post("/api/meta/history?company_id=bytecode-developers")
+        return self.client.post(f"/api/meta/history?company_id={BYTECODE_COMPANY_ID}")
 
     def chat(self) -> dict | None:
         items = self.client.get("/api/conversations").json()
@@ -107,7 +109,7 @@ class ChatTests(unittest.TestCase):
             sender_address="psid9",
             text="Are you there?",
             created_at="2026-12-02T09:00:00+00:00",
-            company_id="bytecode-developers",
+            company_id=BYTECODE_COMPANY_ID,
         )
         self.assertEqual([item["text"] for item in self.chat()["messages"]], ["Are you there?"])
 
@@ -115,8 +117,8 @@ class ChatTests(unittest.TestCase):
         self.load()
         chat_id = self.chat()["id"]
 
-        self.assertEqual(self.client.delete("/api/conversations/conv-2").status_code, 400)
-        self.sign_in("brandcode-digital")
+        self.assertEqual(self.client.delete(f"/api/conversations/{DEMO_CHAT[2]}").status_code, 400)
+        self.sign_in(BRANDCODE_COMPANY_ID)
         self.assertEqual(self.client.delete(f"/api/conversations/{chat_id}").status_code, 404)
         self.assertEqual(self.load().status_code, 403)
 

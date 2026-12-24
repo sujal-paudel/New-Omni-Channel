@@ -7,7 +7,7 @@ import os
 import secrets
 import time
 from threading import RLock
-from uuid import uuid4
+from ...core.ids import new_id
 
 from fastapi import HTTPException
 
@@ -40,7 +40,13 @@ class AuthService:
             return False
 
     def _secret(self) -> str:
-        return os.getenv("AUTH_SECRET", "development-only-change-this-secret")
+        secret = os.getenv("AUTH_SECRET", "").strip()
+        if secret:
+            return secret
+        # Anyone could sign their own session tokens with the built-in fallback.
+        if os.getenv("APP_ENV", "").strip().lower() == "production":
+            raise RuntimeError("AUTH_SECRET must be set when APP_ENV=production.")
+        return "development-only-change-this-secret"
 
     def create_token(self, user: UserRecord) -> str:
         payload = f"{user.id}.{int(time.time()) + 60 * 60 * 24 * 7}.{secrets.token_urlsafe(16)}"
@@ -85,7 +91,7 @@ class AuthService:
         if self.repository.list():
             return None
         return self.repository.create(
-            user_id=f"usr-{uuid4().hex[:12]}",
+            user_id=new_id(),
             name=name,
             email=email,
             password_hash=self._password_hash(password),

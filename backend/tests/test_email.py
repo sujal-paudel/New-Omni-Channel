@@ -15,6 +15,7 @@ from app.modules.email.service import (
     GmailSMTPService,
     SMTPConfigurationError,
 )
+from app.core.ids import BYTECODE_COMPANY_ID, BRANDCODE_COMPANY_ID
 
 
 class GmailSMTPServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -93,7 +94,7 @@ class EmailRepositoryTests(unittest.TestCase):
             repository = EmailRepository(path)
             repository.create(EmailRecord(
                 id="email-one",
-                organization_id="bytecode-developers",
+                organization_id=BYTECODE_COMPANY_ID,
                 sender="sender@gmail.com",
                 recipients=["customer@example.com"],
                 cc=[],
@@ -107,7 +108,7 @@ class EmailRepositoryTests(unittest.TestCase):
             ))
             repository.create(EmailRecord(
                 id="email-two",
-                organization_id="brandcode-digital",
+                organization_id=BRANDCODE_COMPANY_ID,
                 sender="sender@gmail.com",
                 recipients=["other@example.com"],
                 cc=[],
@@ -120,8 +121,8 @@ class EmailRepositoryTests(unittest.TestCase):
                 attachments=[],
             ))
 
-            bytecode = repository.list("bytecode-developers")
-            brandcode = repository.list("brandcode-digital")
+            bytecode = repository.list(BYTECODE_COMPANY_ID)
+            brandcode = repository.list(BRANDCODE_COMPANY_ID)
             self.assertEqual([item.id for item in bytecode], ["email-one"])
             self.assertEqual([item.id for item in brandcode], ["email-two"])
 
@@ -132,7 +133,7 @@ class EmailAuthorizationTests(unittest.TestCase):
         from app.modules.auth.models import UserRecord, UserRole
         from datetime import datetime, timezone
 
-        user = UserRecord(id="user-1", name="Guest", email="guest@example.com", password_hash="hash", role=UserRole.OPERATOR, company_id="bytecode-developers", created_at=datetime.now(timezone.utc))
+        user = UserRecord(id="user-1", name="Guest", email="guest@example.com", password_hash="hash", role=UserRole.OPERATOR, company_id=BYTECODE_COMPANY_ID, created_at=datetime.now(timezone.utc))
         self.assertIsNone(_require_email_access(user))
 
         user.role = "unknown"

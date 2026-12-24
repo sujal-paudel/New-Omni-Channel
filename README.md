@@ -85,15 +85,32 @@ Deleting hides content in this app only: Meta does not let a business unsend it,
 
 ## Mail
 
-In the inbox, the **Email** tab of the company that has a mailbox turns into a Gmail-style view of it. Other companies' Email tabs keep listing their support conversations. It reads the mailbox in `SMTP_USERNAME` / `SMTP_PASSWORD` in `backend\.env` over IMAP and SMTP, so it needs a Gmail or Google Workspace **app password** and no Google Cloud project. `MAIL_COMPANY_ID` names the one company whose users may read and send from that mailbox; if it is empty, nobody can. All Mail, Drafts, Sent, Spam and Trash must be set to "Show in IMAP" (the default). It offers folders and category tabs, labels, search with filters, conversations, reply and forward, attachments, autosaved drafts, undo send, bulk actions and keyboard shortcuts (press `?`). Gmail stays the source of truth; no mail is stored by the app.
+In the inbox, the **Email** tab of the company that has a mailbox shows that mailbox as chats. Other companies' Email tabs keep listing their support conversations. It reads the mailbox in `SMTP_USERNAME` / `SMTP_PASSWORD` in `backend\.env` over IMAP and SMTP, so it needs a Gmail or Google Workspace **app password** and no Google Cloud project. `MAIL_COMPANY_ID` names the one company whose users may read and send from that mailbox; if it is empty, nobody can. All Mail, Drafts, Sent, Spam and Trash must be set to "Show in IMAP" (the default). Gmail stays the source of truth; no mail is stored by the app.
 
-A mailbox is open only to that company's users. The shared customer support workspace does not share mail. Snooze, scheduled send, confidential mode, filters and signature settings are not included.
+- **Chats:** every email thread is a conversation. Messages appear as bubbles with earlier quoted mail hidden, image attachments are previewed, and other files download from the bubble.
+- **Sending:** the composer sends a reply into the thread. It has attachments (also by drag and drop), formatting, Cc/Bcc, **AI reply** (drafts text for you to edit) and **Undo** for five seconds after sending. **New** opens a full compose window, and drafts autosave.
+- **Organising:** folders (Chats, Starred, Sent, Drafts, Spam, Trash and your labels), star, archive, mark unread, report spam, labels, restore from Trash, forward, reply all, search and paging. **Delete chat** moves the thread to Gmail's Trash.
+- **Not included:** snooze, scheduled send, confidential mode, filters, signatures and deleting for good.
+
+A mailbox is open only to that company's users. The shared customer support workspace does not share mail.
+
+### Mail AI auto-reply
+
+A manager can switch AI auto-reply on for all email chats or for one chat, once the super administrator has allowed it for the company. A background loop on the API server (every `MAIL_WORKER_INTERVAL` seconds, default 60; `0` turns it off) answers new customer mail, so no browser tab needs to be open. It is deliberately cautious:
+
+- Only mail that arrived after the switch was turned on, and within the last 24 hours, is answered, and each message is answered once.
+- Mail from `noreply`-style senders, lists and other machines (`Auto-Submitted`, `Precedence`, `List-Unsubscribe` headers), spam and your own messages is never answered.
+- Each reply ends with a notice that an AI wrote it (change it with `MAIL_AUTO_REPLY_FOOTER`, or set it empty to remove it) and carries an `Auto-Submitted: auto-replied` header so other auto-responders stay quiet.
+- At most 5 replies are sent per check and `MAIL_AUTO_REPLY_DAILY_LIMIT` (default 50) per company per day.
+- A company with a mailbox is answered from the mailbox only; the OAuth Gmail sync does not auto-reply for it, so a customer never gets two answers.
+
+Settings are kept in `backend\.data\mail_auto_reply.json`.
 
 ## AI replies
 
-The inbox composer includes an **AI reply** action powered by Omni Router's `free` model. It generates a draft from the latest 20 messages but does not send it automatically; review or edit the draft before choosing **Send**. Configure `OMNI_ROUTER_BASE_URL`, `OMNI_ROUTER_MODEL`, and optionally `OMNI_ROUTER_API_KEY` in `backend\.env`.
+The inbox composer includes an **AI reply** action powered by [OmniRoute](http://localhost:20128) with the `auto` model. It generates a draft from the latest 20 messages but does not send it automatically; review or edit the draft before choosing **Send**. Configure `OMNIROUTE_BASE_URL` (default `http://localhost:20128/v1`), `OMNIROUTE_MODEL` (default `auto`), optionally `OMNIROUTE_API_KEY`, and the `AI_*` limits listed in `backend\.env.example`. The old `OMNI_ROUTER_*` names still work. Keep OmniRoute running and its providers connected; provider keys live in OmniRoute, never in this app. Failed or timed-out requests are retried once.
 
-Turn on **AI auto-reply** (see Merchant features) to send AI-generated responses automatically for new Gmail, Messenger, Instagram, and WhatsApp messages to that merchant. Incoming messages are saved first; provider or AI failures are logged and do not remove the customer message.
+Turn on **AI auto-reply** (see Merchant features) to send AI-generated responses automatically for new Gmail, Messenger, Instagram, and WhatsApp messages to that merchant. Email for a company with its own mailbox is covered by the Mail section above. Auto-reply answers only a customer's newest message, once, on every channel, and stays quiet for 2 hours after a team member replies in that chat. Echoes of our own messages are ignored and the webhook is acknowledged before the AI runs. Incoming messages are saved first; provider or AI failures are logged and do not remove the customer message.
 
 In the inbox, **AI auto-reply · all chats** switches every conversation on or off at once. The **this chat** switch above a conversation changes only that conversation, until the main switch is used again. Only the company's managers can change either one.
 
@@ -142,3 +159,7 @@ Troubleshooting:
 
 - `src\app\` — Next.js app and responsive shared-inbox UI
 - `backend\app\` — FastAPI endpoints and RushDB data access
+
+## Production and tests
+
+Set `APP_ENV=production` and a long random `AUTH_SECRET` in `backend\.env`; the API refuses to start in production without one. Run the backend tests with `pip install -r backend\requirements-dev.txt` and `python -m pytest` from `backend\`.

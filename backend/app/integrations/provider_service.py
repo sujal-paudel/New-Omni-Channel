@@ -21,13 +21,15 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from dotenv import load_dotenv
 
+from ..core.ids import BYTECODE_COMPANY_ID
+
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GMAIL_API = "https://gmail.googleapis.com/gmail/v1"
 META_GRAPH_ROOT = "https://graph.facebook.com"
-DEFAULT_COMPANY_ID = "bytecode-developers"
+DEFAULT_COMPANY_ID = BYTECODE_COMPANY_ID
 GMAIL_SCOPES = (
     "openid",
     "email",
@@ -61,7 +63,7 @@ class IncomingMessage:
 
 class TokenVault:
     def __init__(self) -> None:
-        default_path = Path(__file__).resolve().parents[1] / ".data" / "provider_tokens.enc"
+        default_path = Path(__file__).resolve().parents[2] / ".data" / "provider_tokens.enc"
         self.path = Path(os.getenv("TOKEN_VAULT_PATH", str(default_path)))
         self.key_path = self.path.with_suffix(".key")
         self._lock = RLock()
@@ -1042,6 +1044,9 @@ class IntegrationService:
                 item = event.get("message", {})
                 sender = event.get("sender", {})
                 if not isinstance(item, dict) or not isinstance(sender, dict):
+                    continue
+                # Echoes are copies of messages the page itself sent, including the AI's own replies.
+                if item.get("is_echo"):
                     continue
                 text = item.get("text")
                 recipient_id = str(sender.get("id", ""))

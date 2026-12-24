@@ -12,6 +12,7 @@ from app.modules.auth.models import UserRole
 from app.modules.auth.repository import UserRepository
 from app.modules.auth.schemas import LoginInput
 from app.modules.auth.service import AuthService
+from app.core.ids import BYTECODE_COMPANY_ID
 
 
 class AuthServiceTests(unittest.TestCase):
@@ -30,7 +31,7 @@ class AuthServiceTests(unittest.TestCase):
             email="user@example.com",
             password_hash=self.service._password_hash("password123"),
             role=UserRole.OPERATOR,
-            company_id="bytecode-developers",
+            company_id=BYTECODE_COMPANY_ID,
         )
 
     def test_login_and_verify_session(self) -> None:

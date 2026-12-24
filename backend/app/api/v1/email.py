@@ -5,7 +5,7 @@ import logging
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
-from uuid import uuid4
+from ...core.ids import new_id
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 
@@ -152,7 +152,7 @@ async def send_email(
         attachment_payload.append((upload.filename or "attachment", upload.content_type or "application/octet-stream", content))
 
     record = EmailRecord(
-        id=f"email-{uuid4().hex[:12]}",
+        id=new_id(),
         organization_id=organization_id,
         sender=service.mail_from or service.username,
         recipients=recipients,

@@ -26,6 +26,7 @@ class ComposeInput(BaseModel):
     reply_to_message_id: str | None = Field(default=None, max_length=128)
     attachments: list[NewAttachment] = Field(default_factory=list, max_length=20)
     existing_attachments: list[ExistingAttachment] = Field(default_factory=list, max_length=20)
+    automated: bool = False  # marks an AI auto-reply so other auto-responders do not answer it
 
 
 class ThreadActionInput(BaseModel):
@@ -36,3 +37,8 @@ class ThreadActionInput(BaseModel):
 
 class LabelInput(BaseModel):
     name: str = Field(min_length=1, max_length=225)
+
+
+class AutoReplyInput(BaseModel):
+    enabled: bool
+    thread_id: str | None = Field(default=None, max_length=32, pattern=r"^\d{1,20}$")

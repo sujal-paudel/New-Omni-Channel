@@ -7,12 +7,8 @@ import {
   Building2,
   CheckCheck,
   ChevronDown,
-  Facebook,
-  Inbox,
-  Instagram,
   Link2,
   LoaderCircle,
-  Mail,
   MessageCircle,
   Plus,
   Search,
@@ -21,125 +17,24 @@ import {
   Users,
   X,
   Trash2,
+  MoreVertical,
+  Reply,
+  Copy,
+  Pencil,
 } from "lucide-react";
 import { Fragment, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { DashboardView } from "@/features/analytics/dashboard-view";
-import { MailView } from "@/features/mail/mail-view";
+import { MailChatView } from "@/features/mail/mail-chat-view";
+import { mailApi, type ThreadSummary } from "@/features/mail/api";
 import { useAuth } from "@/contexts/auth-context";
 import { SignOutButton } from "@/components/layout/sign-out-button";
 
-type Channel = "instagram" | "email" | "whatsapp" | "facebook";
-type Message = {
-  id: string;
-  conversation_id: string;
-  text: string;
-  author: "customer" | "agent";
-  created_at: string;
-};
-type Conversation = {
-  id: string;
-  company_id: string;
-  name: string;
-  email: string;
-  channel: Channel;
-  avatar: string;
-  preview: string;
-  time: string;
-  unread: number;
-  status: string;
-  source?: "demo" | "manual" | "provider";
-  company?: string;
-  messages: Message[];
-};
-type WhatsAppTemplateResult = {
-  conversation_id: string;
-  name: string;
-  sent: boolean;
-  error?: string;
-  conversation?: Conversation;
-};
-type FilterKey = "all" | Channel;
-type ApiState = "connecting" | "connected" | "demo" | "offline";
-type Company = {
-  id: string;
-  name: string;
-  website: string;
-  logo_url: string;
-};
-type WorkspaceSettings = {
-  shared_inbox_enabled: boolean;
-  active_company_id: string;
-  ai_auto_reply_enabled: boolean;
-  ai_auto_reply_chats: Record<string, boolean>;
-  shared_inbox_allowed: boolean;
-  ai_auto_reply_allowed: boolean;
-};
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
-const DEFAULT_COMPANY_ID = "bytecode-developers";
-
-function authHeaders(): Record<string, string> {
-  const token = window.localStorage.getItem("omni_auth_token") ?? "";
-  return { Authorization: `Bearer ${token}` };
-}
-
-const filterItems: { key: FilterKey; label: string }[] = [
-  { key: "all", label: "All inbox" },
-  { key: "email", label: "Email" },
-  { key: "instagram", label: "Instagram" },
-  { key: "whatsapp", label: "WhatsApp" },
-  { key: "facebook", label: "Facebook" },
-];
-
-function ChannelIcon({ channel, size = 14 }: { channel: Channel; size?: number }) {
-  if (channel === "instagram") return <Instagram size={size} />;
-  if (channel === "facebook") return <Facebook size={size} />;
-  if (channel === "whatsapp") return <MessageCircle size={size} />;
-  return <AtSign size={size} />;
-}
-
-function FilterIcon({ channel }: { channel: FilterKey }) {
-  if (channel === "all") return <Inbox size={16} />;
-  if (channel === "email") return <Mail size={16} />;
-  if (channel === "instagram") return <Instagram size={16} />;
-  if (channel === "whatsapp") return <MessageCircle size={16} />;
-  return <Facebook size={16} />;
-}
-
-function companyLogoUrl(company: Company) {
-  return company.id === DEFAULT_COMPANY_ID
-    ? "/bytecode-developers-mark.png"
-    : company.logo_url;
-}
-
-function dayLabel(value: string) {
-  const parsed = new Date(value);
-  const date = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
-  const today = new Date();
-  const label = new Intl.DateTimeFormat("en", { month: "long", day: "numeric", year: date.getFullYear() === today.getFullYear() ? undefined : "numeric" }).format(date);
-  return date.toDateString() === today.toDateString() ? `Today, ${label}` : label;
-}
-
-function listTime(value: string) {
-  if (!/^\d{4}-/.test(value)) return value;
-  const date = new Date(value);
-  return date.toDateString() === new Date().toDateString() ? formatTime(value) : date.toLocaleDateString("en", { month: "short", day: "numeric" });
-}
-
-function formatTime(value: string) {
-  if (/^\d{1,2}:\d{2}$/.test(value)) return value;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-}
-
-function uniqueConversations(conversations: Conversation[]) {
-  return Array.from(
-    new Map(conversations.map((conversation) => [conversation.id, conversation])).values(),
-  );
-}
+import type { ApiState, Channel, Company, Conversation, FilterKey, Message, WorkspaceSettings } from "@/features/inbox/types";
+import { ChannelIcon, FilterIcon, filterItems } from "@/features/inbox/channel-icons";
+import { WhatsAppCampaignModal } from "@/features/inbox/whatsapp-campaign-modal";
+import { API_BASE, authHeaders, companyLogoUrl, dayLabel, formatTime, listTime, uniqueConversations } from "@/features/inbox/utils";
 
 export default function InboxPage() {
   const router = useRouter();
@@ -160,6 +55,9 @@ export default function InboxPage() {
   const [filter, setFilter] = useState<FilterKey>("all");
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState("");
+  const [openMenu, setOpenMenu] = useState("");
+  const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
   const [apiState, setApiState] = useState<ApiState>("connecting");
   const [apiNotice, setApiNotice] = useState("");
   const [sending, setSending] = useState(false);
@@ -172,16 +70,16 @@ export default function InboxPage() {
   const [newCompanyId, setNewCompanyId] = useState("");
   const [mobileThread, setMobileThread] = useState(false);
   const [showCampaign, setShowCampaign] = useState(false);
-  const [campaignRecipientIds, setCampaignRecipientIds] = useState<string[]>([]);
-  const [campaignTemplateName, setCampaignTemplateName] = useState("");
-  const [campaignLanguage, setCampaignLanguage] = useState("en_US");
-  const [campaignParameters, setCampaignParameters] = useState("");
-  const [campaignOptInConfirmed, setCampaignOptInConfirmed] = useState(false);
-  const [campaignBusy, setCampaignBusy] = useState(false);
-  const [campaignError, setCampaignError] = useState("");
-  const [campaignResults, setCampaignResults] = useState<WhatsAppTemplateResult[] | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [mailboxCompanyId, setMailboxCompanyId] = useState("");
+  const [mailUnread, setMailUnread] = useState(0);
+  const [mailThreads, setMailThreads] = useState<ThreadSummary[]>([]);
+  const [pageInfo, setPageInfo] = useState({ key: "", page: 1 });
+  const [initialMailThread, setInitialMailThread] = useState("");
+  const [hiddenMail, setHiddenMail] = useState<string[]>(() => {
+    if (typeof window === "undefined") return [];
+    try { return JSON.parse(window.localStorage.getItem("omni_hidden_all_inbox_mail") ?? "[]") as string[]; } catch { return []; }
+  });
   const [historyBusy, setHistoryBusy] = useState(false);
   const [historyNotice, setHistoryNotice] = useState("");
   const localIdSequence = useRef(0);
@@ -251,6 +149,19 @@ export default function InboxPage() {
   }, [authLoading, user]);
 
   useEffect(() => {
+    if (!mailboxCompanyId) return;
+    const api = mailApi(mailboxCompanyId);
+    let active = true;
+    const load = () => {
+      void api.threads("", "in:inbox", "").then((page) => { if (active) setMailThreads(page.threads); }).catch(() => undefined);
+      return api.labels().then((all) => { if (active) setMailUnread(all.find((item) => item.id === "INBOX")?.unread ?? 0); }).catch(() => undefined);
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), 60000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [mailboxCompanyId]);
+
+  useEffect(() => {
     if (authLoading || !user?.company_id) return;
     let active = true;
     void fetch(`${API_BASE}/api/mail/${encodeURIComponent(user.company_id)}/profile`, { cache: "no-store", headers: authHeaders() })
@@ -281,6 +192,19 @@ export default function InboxPage() {
       return channelMatch && searchMatch;
     });
   }, [companyConversations, filter, search]);
+  const allMailRows = useMemo(() => {
+    if (filter !== "all" || !mailboxCompanyId || (companyFilter !== "all" && companyFilter !== mailboxCompanyId)) return [];
+    const query = search.trim().toLowerCase();
+    return mailThreads.filter((thread) => thread.labels.includes("UNREAD") && !hiddenMail.includes(thread.id)).filter((thread) => !query || `${thread.participants.join(" ")} ${thread.subject} ${thread.snippet}`.toLowerCase().includes(query));
+  }, [filter, mailboxCompanyId, companyFilter, mailThreads, hiddenMail, search]);
+  const allRows = useMemo(() => {
+    const rows: ({ kind: "chat"; at: number; conversation: Conversation } | { kind: "mail"; at: number; thread: ThreadSummary })[] = [
+      ...visibleConversations.map((conversation) => ({ kind: "chat" as const, at: Date.parse(conversation.messages.at(-1)?.created_at ?? "") || 0, conversation })),
+      ...allMailRows.map((thread) => ({ kind: "mail" as const, at: thread.date, thread })),
+    ];
+    return allMailRows.length ? rows.sort((a, b) => b.at - a.at) : rows;
+  }, [visibleConversations, allMailRows]);
+
 
   const eligibleWhatsAppContacts = useMemo(
     () => companyConversations.filter(
@@ -305,12 +229,14 @@ export default function InboxPage() {
     () => Object.fromEntries(
       companies.map((company) => [
         company.id,
-        conversations
-          .filter((conversation) => conversation.company_id === company.id)
-          .reduce((count, conversation) => count + conversation.messages.length, 0),
+        // Same numbers as the channel tabs: one per chat, plus the mailbox's real unread count.
+        conversations.filter((conversation) => conversation.company_id === company.id && conversation.channel !== "email").length
+          + (company.id === mailboxCompanyId
+            ? mailUnread
+            : conversations.filter((conversation) => conversation.company_id === company.id && conversation.channel === "email").length),
       ]),
     ),
-    [companies, conversations],
+    [companies, conversations, mailboxCompanyId, mailUnread],
   );
 
   useEffect(() => {
@@ -357,6 +283,30 @@ export default function InboxPage() {
     }
   }
 
+  useEffect(() => {
+    if (!openMenu) return;
+    const close = () => setOpenMenu("");
+    document.addEventListener("click", close);
+    return () => document.removeEventListener("click", close);
+  }, [openMenu]);
+
+
+  function copyMessage(message: Message) {
+    void navigator.clipboard?.writeText(message.text).catch(() => setApiNotice("Could not copy the message."));
+  }
+
+  function replyToMessage(message: Message) {
+    setReplyTo(message);
+    composerRef.current?.focus();
+  }
+
+  function editMessage(message: Message) {
+    setReplyTo(null);
+    setDraft(message.text);
+    setApiNotice("Edit the text and press send. Messages already delivered can't be changed, so this sends a new message.");
+    composerRef.current?.focus();
+  }
+
   function updateConversation(next: Conversation) {
     setConversations((items) => [next, ...items.filter((item) => item.id !== next.id)]);
   }
@@ -375,8 +325,10 @@ export default function InboxPage() {
 
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const text = draft.trim();
-    if (!text || !selected || sending) return;
+    const typed = draft.trim();
+    if (!typed || !selected || sending) return;
+    const text = replyTo && replyTo.conversation_id === selected.id ? `↪ “${replyTo.text.replace(/\s+/g, " ").slice(0, 80)}”\n${typed}` : typed;
+    setReplyTo(null);
     setSending(true);
     const localMessage: Message = {
       id: nextLocalId("local"),
@@ -388,7 +340,7 @@ export default function InboxPage() {
     const localConversation = {
       ...selected,
       preview: text,
-      time: "now",
+      last_message_at: new Date().toISOString(),
       messages: [...selected.messages, localMessage],
     };
     setDraft("");
@@ -472,7 +424,7 @@ export default function InboxPage() {
       channel: newChannel,
       avatar: name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase(),
       preview: "New conversation",
-      time: "now",
+      last_message_at: new Date().toISOString(),
       unread: 0,
       status: "open",
       source: "manual",
@@ -501,58 +453,9 @@ export default function InboxPage() {
   }
 
   function openCampaign() {
-    setCampaignRecipientIds([]);
-    setCampaignTemplateName("");
-    setCampaignLanguage("en_US");
-    setCampaignParameters("");
-    setCampaignOptInConfirmed(false);
-    setCampaignError("");
-    setCampaignResults(null);
     setShowCampaign(true);
   }
 
-  async function sendWhatsAppTemplates(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!campaignRecipientIds.length || !campaignTemplateName.trim() || !campaignOptInConfirmed) return;
-    setCampaignBusy(true);
-    setCampaignError("");
-    try {
-      const bodyParameters = campaignParameters
-        .split(/\r?\n/)
-        .map((parameter) => parameter.trim())
-        .filter(Boolean);
-      const response = await fetch(`${API_BASE}/api/whatsapp/templates/send`, {
-        method: "POST",
-        headers: { ...authHeaders(), "Content-Type": "application/json" },
-        body: JSON.stringify({
-          conversation_ids: campaignRecipientIds,
-          template_name: campaignTemplateName.trim(),
-          language_code: campaignLanguage.trim(),
-          body_parameters: bodyParameters,
-          confirmed_opt_in: campaignOptInConfirmed,
-        }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.detail || "WhatsApp template send failed.");
-      const results = result.results as WhatsAppTemplateResult[];
-      setCampaignResults(results);
-      setConversations((items) => items.map((item) => {
-        const updated = results.find(
-          (entry) => entry.sent && entry.conversation_id === item.id && entry.conversation,
-        );
-        return updated?.conversation ?? item;
-      }));
-    } catch (reason) {
-      setCampaignError(reason instanceof Error ? reason.message : "WhatsApp template send failed.");
-    } finally {
-      setCampaignBusy(false);
-    }
-  }
-
-  function resetCampaignResults() {
-    setCampaignResults(null);
-    setCampaignError("");
-  }
 
   function selectConversation(conversation: Conversation) {
     setSelectedId(conversation.id);
@@ -564,7 +467,7 @@ export default function InboxPage() {
     }
   }
 
-  // The Email tab turns into the full mailbox for the company that has one.
+  // The Email tab shows the company's Gmail mailbox as chats for the company that has one.
   const showMailbox = filter === "email" && Boolean(mailboxCompanyId) && companyFilter === mailboxCompanyId;
   const canManageWorkspaceFeatures = user?.role === "manager" || user?.role === "admin";
   const autoReplyLocked = autoReplyBusy || !canManageWorkspaceFeatures || !workspaceSettings.ai_auto_reply_allowed;
@@ -608,6 +511,34 @@ export default function InboxPage() {
           </div>
         </header>
   );
+  const PAGE_SIZE = 20;
+  const listKey = `${filter}|${companyFilter}|${search}`;
+  const totalPages = Math.max(1, Math.ceil(allRows.length / PAGE_SIZE));
+  const currentPage = Math.min(pageInfo.key === listKey ? pageInfo.page : 1, totalPages);
+  const pageRows = allRows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const goToPage = (page: number) => setPageInfo({ key: listKey, page: Math.min(Math.max(1, page), totalPages) });
+
+  function removeMailFromAll(thread: ThreadSummary) {
+    if (!window.confirm("Remove this email from All inbox? It stays in your mailbox and in the Email tab.")) return;
+    const next = [...hiddenMail, thread.id];
+    setHiddenMail(next);
+    window.localStorage.setItem("omni_hidden_all_inbox_mail", JSON.stringify(next));
+  }
+
+  function openMailThread(thread: ThreadSummary) {
+    setInitialMailThread(thread.id);
+    setCompanyFilter(mailboxCompanyId);
+    setFilter("email");
+    setMobileThread(true);
+  }
+
+  const tabCount = (key: FilterKey) => {
+    const mailShown = mailboxCompanyId && companyFilter === mailboxCompanyId ? mailUnread : 0;
+    const others = companyConversations.filter((conversation) => conversation.channel !== "email").length;
+    if (key === "email") return mailShown || companyConversations.filter((conversation) => conversation.channel === "email").length;
+    if (key === "all") return others + (mailShown || companyConversations.filter((conversation) => conversation.channel === "email").length);
+    return companyConversations.filter((conversation) => conversation.channel === key).length;
+  };
   const channelTabs = (
         <div className="inbox-tabs" role="tablist" aria-label="Filter by channel">
           {filterItems.map((item) => (
@@ -621,7 +552,7 @@ export default function InboxPage() {
               data-tooltip={item.label}
             >
               <FilterIcon channel={item.key} />
-              <span aria-hidden="true">{item.key === "all" ? companyConversations.length : companyConversations.filter((conversation) => conversation.channel === item.key).length}</span>
+              <span aria-hidden="true">{tabCount(item.key)}</span>
             </button>
           ))}
         </div>
@@ -655,7 +586,7 @@ export default function InboxPage() {
               key={company.id}
               className={`rail-button company-rail-button ${companyFilter === company.id ? "active" : ""}`}
               aria-label={`${company.name} customer support inbox`}
-              title={`${company.name} · ${companyMessageCounts[company.id] ?? 0} messages`}
+              title={`${company.name} · ${companyMessageCounts[company.id] ?? 0} conversations & unread mail`}
               onClick={() => {
                 setCompanyFilter(company.id);
                 setWorkspaceView("inbox");
@@ -679,9 +610,11 @@ export default function InboxPage() {
       {workspaceView === "dashboard" ? (
         <DashboardView key={`${user?.id ?? "anonymous"}:${user?.company_id ?? ""}:${user?.role ?? ""}`} />
       ) : showMailbox ? (
-        <MailView
+        <MailChatView
           key={mailboxCompanyId}
           companyId={mailboxCompanyId}
+          onUnreadChange={setMailUnread}
+          initialThreadId={initialMailThread}
           panelHeader={<>
             {workspaceHeader}
             <div className="inbox-title-row">
@@ -738,8 +671,21 @@ export default function InboxPage() {
               {historyNotice && <span role="status">{historyNotice}</span>}
             </div>
           )}
-          <div className="list-section-label"><span>OPEN</span><ChevronDown size={14} /><span className="list-section-count">{visibleConversations.length}</span></div>
-          {visibleConversations.map((conversation) => (
+          <div className="list-section-label"><span>OPEN</span><ChevronDown size={14} /><span className="list-section-count">{allRows.length}</span></div>
+          {pageRows.map((row) => row.kind === "mail" ? (
+            <div key={`mail-${row.thread.id}`} className="mail-row-wrap">
+            <button className="conversation-row" onClick={() => openMailThread(row.thread)}>
+              <span className="avatar">{(row.thread.participants.find((name) => name !== "me") ?? "M").slice(0, 2).toUpperCase()}</span>
+              <span className="conversation-copy">
+                <span className="conversation-name">{row.thread.participants.filter((name) => name !== "me").join(", ") || "Me"}<span className="channel-mark channel-email"><AtSign size={12} /></span></span>
+                <span className="conversation-company-label">{row.thread.subject || "(no subject)"}</span>
+                <span className="conversation-preview">{row.thread.snippet}</span>
+              </span>
+              <span className="conversation-meta"><span>{listTime(new Date(row.thread.date).toISOString())}</span><b>•</b></span>
+            </button>
+            <button type="button" className="message-delete" aria-label="Remove from All inbox" title="Remove from All inbox" onClick={() => removeMailFromAll(row.thread)}><Trash2 size={13} /></button>
+            </div>
+          ) : ((conversation) => (
             <button key={conversation.id} className={`conversation-row ${resolvedSelectedId === conversation.id ? "conversation-selected" : ""}`} onClick={() => selectConversation(conversation)}>
               <span className={`avatar avatar-${conversation.avatar.toLowerCase()}`}>{conversation.avatar}</span>
               <span className="conversation-copy">
@@ -747,10 +693,17 @@ export default function InboxPage() {
                 <span className="conversation-company-label">{companies.find((company) => company.id === conversation.company_id)?.name ?? "Company"}</span>
                 <span className="conversation-preview">{conversation.preview}</span>
               </span>
-              <span className="conversation-meta"><span>{listTime(conversation.time)}</span>{conversation.unread > 0 && <b>{conversation.unread}</b>}</span>
+              <span className="conversation-meta"><span>{listTime(conversation.last_message_at)}</span>{conversation.unread > 0 && <b>{conversation.unread}</b>}</span>
             </button>
-          ))}
-          {visibleConversations.length === 0 && <div className="empty-list">No conversations found.</div>}
+          ))(row.conversation))}
+          {allRows.length === 0 && <div className="empty-list">No conversations found.</div>}
+          {totalPages > 1 && (
+            <nav className="list-pagination" aria-label="Conversation pages">
+              <button type="button" className="secondary-button" onClick={() => goToPage(currentPage - 1)} disabled={currentPage === 1}>Previous</button>
+              <span>Page {currentPage} of {totalPages}</span>
+              <button type="button" className="secondary-button" onClick={() => goToPage(currentPage + 1)} disabled={currentPage === totalPages}>Next</button>
+            </nav>
+          )}
         </div>
         <div className="inbox-footer"><span className={`connection-dot ${apiState}`} />{connectionLabel}</div>
       </section>
@@ -762,12 +715,17 @@ export default function InboxPage() {
               <button className="back-button" onClick={() => setMobileThread(false)} aria-label="Back to conversations"><ArrowLeft size={18} /></button>
               <span className={`avatar avatar-${selected.avatar.toLowerCase()}`}>{selected.avatar}</span>
               <div className="thread-contact"><strong>{selected.name}</strong><span><span className={`channel-mark channel-${selected.channel}`}><ChannelIcon channel={selected.channel} size={11} /></span> {selected.channel[0].toUpperCase() + selected.channel.slice(1)} <span className="header-separator">·</span> {selected.company || selected.email} <span className="header-separator">·</span> {selectedCompany?.name ?? "Company"}{selected.source === "demo" && <span className="demo-thread-label"> · Sample thread · replies stay in demo</span>}</span></div>
+              {(selected.channel === "facebook" || selected.channel === "instagram") && selected.company_id === user.company_id && (
+                <div className="more-menu-wrap">
+                  <button type="button" className="icon-button" aria-label="Chat options" aria-haspopup="menu" onClick={(event) => { event.stopPropagation(); setOpenMenu(openMenu === "thread" ? "" : "thread"); }}><MoreVertical size={17} /></button>
+                  {openMenu === "thread" && <div className="more-menu" role="menu" style={{ right: 0, top: 34 }}>
+                    <button type="button" role="menuitem" className="danger" onClick={() => void deleteFromInbox(selected)}><Trash2 size={13} /> Delete chat</button>
+                  </div>}
+                </div>
+              )}
             </header>
             <div className="thread-toolbar">
               <div className="toolbar-left"><span className="open-status"><i /> {selected.status}</span></div>
-              {(selected.channel === "facebook" || selected.channel === "instagram") && selected.company_id === user.company_id && (
-                <button type="button" className="chat-delete" onClick={() => void deleteFromInbox(selected)}><Trash2 size={13} /> Delete chat</button>
-              )}
               {selected.company_id === user.company_id && <button
                 className={`auto-reply-toggle chat-auto-reply ${chatAutoReply ? "enabled" : ""}`}
                 type="button"
@@ -798,10 +756,20 @@ export default function InboxPage() {
                     <div className="message-content">
                       {showAvatar && <div className="message-author">{selected.name} <span>· {formatTime(message.created_at)}</span></div>}
                       {sentByAgent && <div className="message-author agent-author">You <span>· {formatTime(message.created_at)}</span></div>}
+                      <div className="bubble-line">
                       <div className="message-bubble">{message.text}</div>
-                      {(selected.channel === "facebook" || selected.channel === "instagram") && selected.company_id === user.company_id && !message.id.startsWith("local") && (
-                        <button type="button" className="message-delete" aria-label="Delete message" title="Delete message" onClick={() => void deleteFromInbox(selected, message.id)}><Trash2 size={12} /></button>
+                      {!message.id.startsWith("local") && (
+                        <div className="more-menu-wrap message-menu">
+                          <button type="button" className="message-delete" aria-label="Message options" aria-haspopup="menu" title="More" onClick={(event) => { event.stopPropagation(); setOpenMenu(openMenu === message.id ? "" : message.id); }}><MoreVertical size={13} /></button>
+                          {openMenu === message.id && <div className="more-menu" role="menu" style={sentByAgent ? { right: 0 } : { left: 0 }}>
+                            <button type="button" role="menuitem" onClick={() => replyToMessage(message)}><Reply size={13} /> Reply</button>
+                            <button type="button" role="menuitem" onClick={() => copyMessage(message)}><Copy size={13} /> Copy</button>
+                            {sentByAgent && <button type="button" role="menuitem" onClick={() => editMessage(message)}><Pencil size={13} /> Edit</button>}
+                            {(selected.channel === "facebook" || selected.channel === "instagram") && selected.company_id === user.company_id && <button type="button" role="menuitem" className="danger" onClick={() => void deleteFromInbox(selected, message.id)}><Trash2 size={13} /> Delete</button>}
+                          </div>}
+                        </div>
                       )}
+                      </div>
                       {sentByAgent && selected.channel !== "facebook" && selected.channel !== "instagram" && index === selected.messages.length - 1 && <div className="read-receipt"><CheckCheck size={13} /> Seen</div>}
                     </div>
                   </div>
@@ -813,7 +781,8 @@ export default function InboxPage() {
             <div className="composer-wrap">
               {apiNotice && <div className="inline-notice"><span>{apiNotice}</span><button onClick={() => setApiNotice("")} aria-label="Dismiss"><X size={14} /></button></div>}
               <form className="composer" onSubmit={sendMessage}>
-                <textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} placeholder={`Reply to ${selected.name}…`} rows={2} aria-label="Write a reply" disabled={sending} />
+                {replyTo && replyTo.conversation_id === selected.id && <div className="reply-preview"><span>Replying to <strong>{replyTo.author === "agent" ? "yourself" : selected.name}</strong>: {replyTo.text.slice(0, 90)}</span><button type="button" onClick={() => setReplyTo(null)} aria-label="Cancel reply"><X size={13} /></button></div>}
+                <textarea ref={composerRef} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} placeholder={`Reply to ${selected.name}…`} rows={2} aria-label="Write a reply" disabled={sending} />
                 <div className="composer-controls">
                   <div className="send-controls">
                     <span className="send-channel"><ChannelIcon channel={selected.channel} size={13} /></span>
@@ -866,65 +835,12 @@ export default function InboxPage() {
         </div>
       )}
       {showCampaign && (
-        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !campaignBusy) setShowCampaign(false); }}>
-          <form className="new-modal campaign-modal" onSubmit={sendWhatsAppTemplates}>
-            <div className="modal-heading">
-              <div><span className="modal-icon"><MessageCircle size={17} /></span><h2>Send WhatsApp template</h2><p>Send an approved template to one or more existing WhatsApp contacts.</p></div>
-              <button type="button" className="icon-button" onClick={() => setShowCampaign(false)} aria-label="Close" disabled={campaignBusy}><X size={18} /></button>
-            </div>
-            {campaignError && <div className="campaign-error" role="alert">{campaignError}</div>}
-            <div className="campaign-field">
-              <div className="campaign-section-heading"><strong>Recipients</strong><span>{campaignRecipientIds.length} selected / {eligibleWhatsAppContacts.length} eligible</span></div>
-              {eligibleWhatsAppContacts.length ? (
-                <>
-                  <div className="campaign-recipient-actions">
-                    <button type="button" className="text-button" onClick={() => { setCampaignRecipientIds(eligibleWhatsAppContacts.map((item) => item.id)); resetCampaignResults(); }}>Select all</button>
-                    <button type="button" className="text-button" onClick={() => { setCampaignRecipientIds([]); resetCampaignResults(); }}>Clear</button>
-                  </div>
-                  <div className="campaign-recipient-list">
-                    {eligibleWhatsAppContacts.map((contact) => (
-                      <label className="campaign-recipient" key={contact.id}>
-                        <input
-                          type="checkbox"
-                          checked={campaignRecipientIds.includes(contact.id)}
-                          onChange={(event) => {
-                            setCampaignRecipientIds((ids) => event.target.checked
-                              ? [...ids, contact.id]
-                              : ids.filter((id) => id !== contact.id));
-                            resetCampaignResults();
-                          }}
-                        />
-                        <span><strong>{contact.name}</strong><small>{companies.find((company) => company.id === contact.company_id)?.name ?? contact.email}</small></span>
-                      </label>
-                    ))}
-                  </div>
-                </>
-              ) : <p className="campaign-empty">No provider-linked WhatsApp contacts are available yet. Connect WhatsApp and receive an inbound message first.</p>}
-            </div>
-            <label>Approved template name<input required value={campaignTemplateName} onChange={(event) => { setCampaignTemplateName(event.target.value); resetCampaignResults(); }} placeholder="e.g. appointment_reminder" pattern="[a-z0-9_]+" /></label>
-            <label>Template language code<input required value={campaignLanguage} onChange={(event) => { setCampaignLanguage(event.target.value); resetCampaignResults(); }} placeholder="en_US" pattern="[a-z]{2,3}(_[A-Z]{2,4})?" /></label>
-            <label>Body parameters, one per line (optional)<textarea className="campaign-parameters" value={campaignParameters} onChange={(event) => { setCampaignParameters(event.target.value); resetCampaignResults(); }} placeholder={"Hello {{name}}\nYour appointment is tomorrow"} rows={3} /></label>
-            <p className="campaign-help">Use the same approved template configured in WhatsApp Manager. Body values are shared across recipients; <code>{"{{name}}"}</code> is replaced with each contact’s name. Header and button parameters are not supported here.</p>
-            <label className="campaign-opt-in"><input type="checkbox" checked={campaignOptInConfirmed} onChange={(event) => { setCampaignOptInConfirmed(event.target.checked); resetCampaignResults(); }} /><span>I confirm every selected person explicitly opted in to receive WhatsApp messages from this business. I will follow WhatsApp’s template and messaging policies.</span></label>
-            {campaignResults && (
-              <div className="campaign-results" aria-live="polite">
-                <strong>{campaignResults.filter((item) => item.sent).length} sent · {campaignResults.filter((item) => !item.sent).length} failed</strong>
-                {campaignResults.map((item) => (
-                  <div className={`campaign-result ${item.sent ? "sent" : "failed"}`} key={item.conversation_id}>
-                    <span>{item.name}</span><small>{item.sent ? "Accepted by WhatsApp" : item.error || "Provider rejected the message"}</small>
-                  </div>
-                ))}
-              </div>
-            )}
-            <div className="modal-actions">
-              <button type="button" className="secondary-button" onClick={() => setShowCampaign(false)} disabled={campaignBusy}>Close</button>
-              <button type="submit" className="primary-button" disabled={campaignBusy || !campaignRecipientIds.length || !campaignTemplateName.trim() || !campaignOptInConfirmed || Boolean(campaignResults)}>
-                {campaignBusy ? <LoaderCircle size={15} className="spinning" /> : <Send size={14} />}
-                {campaignBusy ? "Sending…" : `Send to ${campaignRecipientIds.length}`}
-              </button>
-            </div>
-          </form>
-        </div>
+        <WhatsAppCampaignModal
+          contacts={eligibleWhatsAppContacts}
+          companies={companies}
+          onClose={() => setShowCampaign(false)}
+          onSent={(updated) => setConversations((items) => items.map((item) => updated.find((entry) => entry.id === item.id) ?? item))}
+        />
       )}
       <div className="screen-reader-status" aria-live="polite">{connectionLabel}</div>
     </main>

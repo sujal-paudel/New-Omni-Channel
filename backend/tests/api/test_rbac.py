@@ -11,9 +11,11 @@ from fastapi.testclient import TestClient
 from app import dependencies, legacy_main
 from app.main import app
 from app.modules.auth.models import UserRecord, UserRole
+from app.modules.inbox.conversation_store import DEMO_CHAT
+from app.core.ids import BYTECODE_COMPANY_ID, BRANDCODE_COMPANY_ID
 
 
-def make_user(role: UserRole, company_id: str = "bytecode-developers") -> UserRecord:
+def make_user(role: UserRole, company_id: str = BYTECODE_COMPANY_ID) -> UserRecord:
     return UserRecord(
         id="test-user",
         name="Test User",
@@ -41,7 +43,7 @@ class RoleBasedAccessTests(unittest.TestCase):
         workspace_response = self.client.get("/api/workspace")
 
         self.assertEqual(companies_response.status_code, 200)
-        self.assertEqual([company["id"] for company in companies_response.json()], ["bytecode-developers"])
+        self.assertEqual([company["id"] for company in companies_response.json()], [BYTECODE_COMPANY_ID])
         self.assertEqual(workspace_response.status_code, 200)
 
     def test_merchant_admin_cannot_add_companies_or_grant_features(self) -> None:
@@ -56,7 +58,7 @@ class RoleBasedAccessTests(unittest.TestCase):
             },
         )
         permission_response = self.client.put(
-            "/api/features/bytecode-developers/permissions",
+            f"/api/features/{BYTECODE_COMPANY_ID}/permissions",
             json={"ai_auto_reply_allowed": True},
         )
 
@@ -66,7 +68,7 @@ class RoleBasedAccessTests(unittest.TestCase):
     def test_merchant_admin_cannot_read_another_company_integrations(self) -> None:
         app.dependency_overrides[legacy_main._authenticated_user] = lambda: make_user(UserRole.MANAGER)
 
-        response = self.client.get("/api/integrations/status?company_id=brandcode-digital")
+        response = self.client.get(f"/api/integrations/status?company_id={BRANDCODE_COMPANY_ID}")
 
         self.assertEqual(response.status_code, 403)
 
@@ -113,7 +115,7 @@ class MerchantFeatureTests(unittest.TestCase):
         app.dependency_overrides.clear()
         app.dependency_overrides.update(self.previous_overrides)
 
-    def sign_in(self, role: UserRole, company_id: str = "bytecode-developers") -> None:
+    def sign_in(self, role: UserRole, company_id: str = BYTECODE_COMPANY_ID) -> None:
         app.dependency_overrides[legacy_main._authenticated_user] = lambda: make_user(role, company_id)
 
     def allow(self, company_id: str, **flags: bool) -> None:
@@ -131,50 +133,50 @@ class MerchantFeatureTests(unittest.TestCase):
         return {item["company_id"] for item in response.json()}
 
     def test_merchant_admin_can_enable_only_allowed_features(self) -> None:
-        self.assertEqual(self.enable("bytecode-developers", ai_auto_reply_enabled=True), 403)
+        self.assertEqual(self.enable(BYTECODE_COMPANY_ID, ai_auto_reply_enabled=True), 403)
 
-        self.allow("bytecode-developers", ai_auto_reply_allowed=True)
+        self.allow(BYTECODE_COMPANY_ID, ai_auto_reply_allowed=True)
 
-        self.assertEqual(self.enable("bytecode-developers", ai_auto_reply_enabled=True), 200)
-        self.assertEqual(self.enable("bytecode-developers", shared_inbox_enabled=True), 403)
-        self.assertEqual(self.enable("bytecode-developers", ai_auto_reply_enabled=False), 200)
+        self.assertEqual(self.enable(BYTECODE_COMPANY_ID, ai_auto_reply_enabled=True), 200)
+        self.assertEqual(self.enable(BYTECODE_COMPANY_ID, shared_inbox_enabled=True), 403)
+        self.assertEqual(self.enable(BYTECODE_COMPANY_ID, ai_auto_reply_enabled=False), 200)
 
     def test_operators_and_other_merchants_cannot_change_features(self) -> None:
-        self.allow("bytecode-developers", ai_auto_reply_allowed=True)
+        self.allow(BYTECODE_COMPANY_ID, ai_auto_reply_allowed=True)
 
         self.sign_in(UserRole.OPERATOR)
         operator = self.client.put(
-            "/api/features/bytecode-developers", json={"ai_auto_reply_enabled": True}
+            f"/api/features/{BYTECODE_COMPANY_ID}", json={"ai_auto_reply_enabled": True}
         )
-        self.sign_in(UserRole.MANAGER, "brandcode-digital")
+        self.sign_in(UserRole.MANAGER, BRANDCODE_COMPANY_ID)
         outsider = self.client.put(
-            "/api/features/bytecode-developers", json={"ai_auto_reply_enabled": True}
+            f"/api/features/{BYTECODE_COMPANY_ID}", json={"ai_auto_reply_enabled": True}
         )
 
         self.assertEqual(operator.status_code, 403)
         self.assertEqual(outsider.status_code, 403)
 
     def test_inboxes_are_shared_only_when_both_merchants_opt_in(self) -> None:
-        self.allow("bytecode-developers", shared_inbox_allowed=True)
-        self.allow("brandcode-digital", shared_inbox_allowed=True)
-        self.assertEqual(self.enable("bytecode-developers", shared_inbox_enabled=True), 200)
-        self.assertEqual(self.inbox_companies(), {"bytecode-developers"})
-        self.sign_in(UserRole.OPERATOR, "brandcode-digital")
-        self.assertEqual(self.inbox_companies(), {"brandcode-digital"})
+        self.allow(BYTECODE_COMPANY_ID, shared_inbox_allowed=True)
+        self.allow(BRANDCODE_COMPANY_ID, shared_inbox_allowed=True)
+        self.assertEqual(self.enable(BYTECODE_COMPANY_ID, shared_inbox_enabled=True), 200)
+        self.assertEqual(self.inbox_companies(), {BYTECODE_COMPANY_ID})
+        self.sign_in(UserRole.OPERATOR, BRANDCODE_COMPANY_ID)
+        self.assertEqual(self.inbox_companies(), {BRANDCODE_COMPANY_ID})
 
-        self.assertEqual(self.enable("brandcode-digital", shared_inbox_enabled=True), 200)
-        self.assertEqual(self.inbox_companies(), {"bytecode-developers", "brandcode-digital"})
+        self.assertEqual(self.enable(BRANDCODE_COMPANY_ID, shared_inbox_enabled=True), 200)
+        self.assertEqual(self.inbox_companies(), {BYTECODE_COMPANY_ID, BRANDCODE_COMPANY_ID})
 
-        self.allow("bytecode-developers", shared_inbox_allowed=False)
-        self.sign_in(UserRole.MANAGER, "brandcode-digital")
-        self.assertEqual(self.inbox_companies(), {"brandcode-digital"})
+        self.allow(BYTECODE_COMPANY_ID, shared_inbox_allowed=False)
+        self.sign_in(UserRole.MANAGER, BRANDCODE_COMPANY_ID)
+        self.assertEqual(self.inbox_companies(), {BRANDCODE_COMPANY_ID})
 
     def test_hidden_conversations_cannot_be_read_or_answered(self) -> None:
-        self.sign_in(UserRole.MANAGER, "bytecode-developers")
+        self.sign_in(UserRole.MANAGER, BYTECODE_COMPANY_ID)
 
-        filtered = self.client.get("/api/conversations?company_id=brandcode-digital")
-        reply = self.client.post("/api/conversations/conv-4/messages", json={"text": "Hello"})
-        draft = self.client.post("/api/conversations/conv-4/ai-reply")
+        filtered = self.client.get(f"/api/conversations?company_id={BRANDCODE_COMPANY_ID}")
+        reply = self.client.post(f"/api/conversations/{DEMO_CHAT[4]}/messages", json={"text": "Hello"})
+        draft = self.client.post(f"/api/conversations/{DEMO_CHAT[4]}/ai-reply")
 
         self.assertEqual(filtered.status_code, 403)
         self.assertEqual(reply.status_code, 404)

@@ -15,6 +15,7 @@ export type ComposeData = {
   draft_id: string | null; reply_to_message_id: string | null;
   attachments: NewAttachment[]; existing_attachments: ExistingAttachment[];
 };
+export type AutoReply = { allowed: boolean; enabled: boolean; threads: Record<string, boolean> };
 export type Draft = { draft_id: string; message: MailMessage };
 
 export class MailError extends Error {
@@ -65,6 +66,11 @@ export function mailApi(companyId: string) {
     send: (data: ComposeData) => send("/send", "POST", data),
     saveDraft: (data: ComposeData) => json<Draft>("/drafts", { method: "POST", body: JSON.stringify(data) }),
     draftForMessage: (messageId: string) => json<Draft>(`/drafts/by-message/${id(messageId)}`),
+    aiReply: (threadId: string) => json<{ text: string }>(`/threads/${id(threadId)}/ai-reply`, { method: "POST" }),
+    autoReply: () => json<AutoReply>("/auto-reply"),
+    setAutoReply: (enabled: boolean, threadId?: string) =>
+      json<AutoReply>("/auto-reply", { method: "PUT", body: JSON.stringify({ enabled, thread_id: threadId ?? null }) }),
+    runAutoReply: () => json<{ sent: number }>("/auto-reply/run", { method: "POST" }),
     deleteDraft: (draftId: string) => send(`/drafts/${id(draftId)}`, "DELETE"),
   };
 }
